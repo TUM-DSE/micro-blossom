@@ -2761,17 +2761,17 @@
         "xdb": "xdb_2"
       },
       "locked": {
-        "lastModified": 1798271612,
-        "narHash": "sha256-8fvoygcIK8aOv/9qnBjazd7SkI9JBchtmd3HznZkA9E=",
+        "lastModified": 1798315777,
+        "narHash": "sha256-GBYCsBJz3EyhqNcKjXSgQU3QHKY8RbjFBvlP3qoj2ak=",
         "ref": "feat/r5-provider-readout-record",
-        "rev": "4fd2d61f2f206e2b6496817d304bcf8757a9c1e7",
-        "revCount": 356,
+        "rev": "b26dab716eb2c7278c794a6b7dfb3165cc663868",
+        "revCount": 357,
         "type": "git",
         "url": "ssh://git@github.com/TUM-DSE/QShell.git"
       },
       "original": {
         "ref": "feat/r5-provider-readout-record",
-        "rev": "4fd2d61f2f206e2b6496817d304bcf8757a9c1e7",
+        "rev": "b26dab716eb2c7278c794a6b7dfb3165cc663868",
         "type": "git",
         "url": "ssh://git@github.com/TUM-DSE/QShell.git"
       }

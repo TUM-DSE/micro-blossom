@@ -16,7 +16,7 @@
     qshell-r5-accepted.follows = "qshell";
     # Readout record (opt-in, record image only): QShell 4fd2d61 on feat/r5-provider-readout-record, which contains
     # the mover base 081b68a (and Coyote 2265114e, which contains 0f082673).
-    qshell-record.url = "git+ssh://git@github.com/TUM-DSE/QShell.git?ref=feat/r5-provider-readout-record&rev=4fd2d61f2f206e2b6496817d304bcf8757a9c1e7";
+    qshell-record.url = "git+ssh://git@github.com/TUM-DSE/QShell.git?ref=feat/r5-provider-readout-record&rev=b26dab716eb2c7278c794a6b7dfb3165cc663868";
     coyote.follows = "qshell/coyote";
     # Firmware only: the R5 provider firmware with the PL packet mover (branch
     # feat/r5-provider-pl-mover), the same Coyote revision as the shell's. Only the R5
@@ -3027,7 +3027,7 @@
                   "-DN_COPROCESSOR_PORTS:STRING=1"
                   "-DEN_V80_R5_PLATFORM:STRING=0"
                   "-DPCIE_GEN:STRING=5"
-                ] ++ lib.optionals readoutRecord [ "-DEN_V80_R5_PROVIDER_MOVER_READOUT_RECORD:STRING=1" ];
+                ];
                 implementation.resources.cores = 1;
                 provenance = {
                   application = "microblossom-${spec.id}-coprocessor-integration";
