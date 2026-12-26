@@ -36,6 +36,8 @@ def main(argv=None):
     ap.add_argument("--set", required=True, type=pathlib.Path)
     ap.add_argument("--variant", required=True, choices=["plain", "offloading"])
     ap.add_argument("--out", type=pathlib.Path)
+    ap.add_argument("--skip", default="", help="set shot indices left out of the cases file (refused shots, "
+                    "e.g. 11233 at p=5e-3); their entries get the status-4 marker, and the decodes rows cover the rest")
     a = ap.parse_args(argv)
     out = a.out or a.set / f"expected-rtl-{a.variant}.bin"
 
@@ -49,12 +51,30 @@ def main(argv=None):
 
     rows = [json.loads(line) for line in a.decodes.open()]
     stim = [r for r in rows if r.get("kind") == "stim"]
-    if len(stim) != n:
-        raise SystemExit(f"{a.decodes}: {len(stim)} stim rows for {n} shots")
+    skip = {int(x) for x in a.skip.split(",") if x}
+    kept = [k for k in range(n) if k not in skip]
+    if len(stim) != len(kept):
+        raise SystemExit(f"{a.decodes}: {len(stim)} stim rows for {len(kept)} kept shots")
+    for k in skip:
+        if not 0 <= k < n:
+            raise SystemExit(f"--skip shot {k} is out of range")
+
+    # Stim row j is set shot kept[j]; a skipped shot is a refusal (status 4) by construction and must
+    # not be in the decodes. Each entry is indexed by set shot.
+    by_shot = {}
+    for j, row in enumerate(stim):
+        by_shot[kept[j]] = row
+    for k in skip:
+        by_shot[k] = None
 
     entries = []
     status4 = []
-    for k, row in enumerate(stim):
+    for k in range(n):
+        row = by_shot[k]
+        if row is None:
+            status4.append(k)
+            entries.append((exp_txt[k][2], r5.INCOMPLETE_CRC))
+            continue
         if sorted(row["defects"]) != sorted(cases[k]):
             raise SystemExit(f"shot {k}: row defects differ from cases.defects")
         if row["status"] == r5.STATUS_ACCELERATOR_INCOMPLETE:
