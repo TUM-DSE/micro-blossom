@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cerrno>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
@@ -17,6 +18,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <system_error>
 #include <thread>
 #include <unistd.h>
 #include <utility>
@@ -37,11 +39,16 @@ constexpr std::size_t max_packet_beats = packet_storage_bytes / beat_bytes;
 constexpr std::size_t mbq_payload_bytes = 64;
 constexpr std::size_t default_response_bytes = header_bytes + mbq_payload_bytes;
 // Opt-in host request window (MICROBLOSSOM_REQUEST_WINDOW=1): a request of up to one window
-// is posted to the R5 provider instead of one H2C read. The provider's feature word (0x158)
-// sits at 0x2000 in the resident-service aperture; bit 4 is the request window.
+// is posted to the R5 provider instead of one H2C read. The provider's feature word is at 0x158
+// in its control window; bit 4 is the request window. cResidentServiceControl offsets are
+// relative to the driver's resident-control aperture, so the provider window offset comes from
+// the shell's layout (MICROBLOSSOM_PROVIDER_WINDOW_OFFSET, the co-processor control window
+// offset the session passes to qshell): 0 when the provider is the only resident client,
+// 0x1000 with external control.
 constexpr std::size_t request_window_max_bytes = 1024;
 constexpr std::uint32_t request_window_stream = 1;
-constexpr std::uint64_t provider_features_offset = 0x2000 + 0x158;
+constexpr std::uint32_t provider_features_register = 0x158;
+constexpr std::uint64_t provider_window_max_offset = 0x2000;
 constexpr std::uint64_t provider_feature_request_window = std::uint64_t{1} << 4;
 
 static_assert(beat_bytes == 64);
@@ -549,24 +556,95 @@ public:
 
 // The request window of vFPGA device `device_fd`, or null when the option is off, the shell
 // does not report the window, or the driver does not map it. Any error keeps the H2C path.
-// Logs `REQUEST_WINDOW mapped=0|1 feature_bit4=0|1` to stderr (stdout carries the
-// bridge protocol); the feature bit is read whether or not the option is on.
-volatile std::uint8_t *open_request_window(int device_fd) {
-  const char *flag = std::getenv("MICROBLOSSOM_REQUEST_WINDOW");
-  bool feature = false;
+// How the bridge opened (or did not open) the request window.
+struct request_window_open {
   volatile std::uint8_t *window = nullptr;
-  try {
-    coyote::cResidentServiceControl control;
-    feature = (control.read(provider_features_offset) & provider_feature_request_window) != 0;
-    if (feature && flag != nullptr && std::string(flag) == "1") {
-      window = coyote::mapRequestWindow(device_fd);
-    }
-  } catch (const std::exception &) {
-    window = nullptr;
+  bool feature = false;
+  std::optional<std::uint32_t> provider_offset;
+  std::string status; // off, no-offset, read-error, bit-clear, map-error, ok
+  int error = 0;      // errno of a failed read or map
+};
+
+std::optional<std::uint32_t> parse_provider_offset(const char *text) {
+  if (text == nullptr || *text == '\0') {
+    return std::nullopt;
   }
-  std::cerr << "REQUEST_WINDOW mapped=" << (window != nullptr ? 1 : 0)
-            << " feature_bit4=" << (feature ? 1 : 0) << std::endl;
-  return window;
+  char *end = nullptr;
+  errno = 0;
+  const unsigned long long value = std::strtoull(text, &end, 0);
+  if (errno != 0 || end == text || *end != '\0' || value >= provider_window_max_offset ||
+      value % 8 != 0) {
+    return std::nullopt;
+  }
+  return static_cast<std::uint32_t>(value);
+}
+
+// Decides on the window from the option, the provider window offset, a resident-control read
+// and a mapper; the self-test injects the read and the mapper. Any failure keeps the H2C path.
+template <typename Read, typename Map>
+request_window_open open_request_window_with(const char *flag, const char *offset_text,
+                                             Read read, Map map) {
+  request_window_open open;
+  if (flag == nullptr || std::string(flag) != "1") {
+    open.status = "off";
+    return open;
+  }
+  open.provider_offset = parse_provider_offset(offset_text);
+  if (!open.provider_offset) {
+    open.status = "no-offset";
+    return open;
+  }
+  try {
+    open.feature = (read(*open.provider_offset + provider_features_register) &
+                    provider_feature_request_window) != 0;
+  } catch (const std::system_error &error) {
+    open.status = "read-error";
+    open.error = error.code().value();
+    return open;
+  } catch (const std::exception &) {
+    open.status = "read-error";
+    return open;
+  }
+  if (!open.feature) {
+    open.status = "bit-clear";
+    return open;
+  }
+  try {
+    errno = 0;
+    open.window = map();
+    open.status = "ok";
+  } catch (const std::exception &) {
+    open.window = nullptr;
+    open.status = "map-error";
+    open.error = errno;
+  }
+  return open;
+}
+
+void log_request_window(std::ostream &out, const request_window_open &open) {
+  out << "REQUEST_WINDOW mapped=" << (open.window != nullptr ? 1 : 0)
+      << " feature_bit4=" << (open.feature ? 1 : 0) << " provider_offset=";
+  if (open.provider_offset) {
+    out << "0x" << std::hex << *open.provider_offset << std::dec;
+  } else {
+    out << "none";
+  }
+  out << " status=" << open.status;
+  if (open.error != 0) {
+    out << " errno=" << open.error;
+  }
+  out << std::endl;
+}
+
+// Logs the REQUEST_WINDOW line to stderr (stdout carries the bridge protocol).
+volatile std::uint8_t *open_request_window(int device_fd) {
+  const auto open = open_request_window_with(
+      std::getenv("MICROBLOSSOM_REQUEST_WINDOW"),
+      std::getenv("MICROBLOSSOM_PROVIDER_WINDOW_OFFSET"),
+      [](std::uint32_t offset) { return coyote::cResidentServiceControl().read(offset); },
+      [device_fd] { return coyote::mapRequestWindow(device_fd); });
+  log_request_window(std::cerr, open);
+  return open.window;
 }
 
 class bridge {
@@ -956,6 +1034,53 @@ bool latency_self_test() {
   return true;
 }
 
+// The window decision against an injected resident-control aperture of `bytes` bytes that answers
+// `features` at `feature_offset` and EINVAL past its end, as the driver's bounds check does.
+bool request_window_self_test() {
+  static std::uint8_t fake_window[64];
+  const auto aperture = [](std::uint32_t bytes, std::uint32_t feature_offset,
+                           std::uint64_t features) {
+    return [=](std::uint32_t offset) -> std::uint64_t {
+      if (offset > bytes - 8) {
+        throw std::system_error(EINVAL, std::generic_category(), "resident-service control");
+      }
+      return offset == feature_offset ? features : 0;
+    };
+  };
+  const auto mapped = [] { return static_cast<volatile std::uint8_t *>(fake_window); };
+  const auto unmapped = []() -> volatile std::uint8_t * {
+    errno = ENODEV;
+    throw std::runtime_error("ERROR: request window mmap failed");
+  };
+  const auto expect = [](const request_window_open &open, const char *status, bool window,
+                         bool feature, int error) {
+    std::ostringstream line;
+    log_request_window(line, open);
+    return open.status == status && (open.window != nullptr) == window &&
+           open.feature == feature && open.error == error &&
+           line.str().rfind("REQUEST_WINDOW mapped=", 0) == 0;
+  };
+  // Combined layout: aperture 0x2000 bytes, provider window at 0x1000.
+  const auto combined = aperture(0x2000, 0x1158, 0x80000017);
+  // Provider only: aperture 0x1000 bytes, provider window at 0.
+  const auto provider_only = aperture(0x1000, 0x158, 0x80000017);
+  return expect(open_request_window_with("1", "4096", combined, mapped), "ok", true, true, 0) &&
+         expect(open_request_window_with("1", "0", provider_only, mapped), "ok", true, true, 0) &&
+         // The old absolute 0x2000 is past both apertures.
+         expect(open_request_window_with("1", "0x2000", combined, mapped), "no-offset", false,
+                false, 0) &&
+         expect(open_request_window_with("1", "4096", provider_only, mapped), "read-error",
+                false, false, EINVAL) &&
+         expect(open_request_window_with("1", "0", aperture(0x1000, 0x158, 0x80000007), mapped),
+                "bit-clear", false, false, 0) &&
+         expect(open_request_window_with("1", "4096", combined, unmapped), "map-error", false,
+                true, ENODEV) &&
+         expect(open_request_window_with("1", nullptr, combined, mapped), "no-offset", false,
+                false, 0) &&
+         expect(open_request_window_with(nullptr, "4096", combined, mapped), "off", false, false,
+                0);
+}
+
 int self_test() {
   {
     // The record log appends exactly the bytes it is given, one hex line each.
@@ -1169,11 +1294,15 @@ int self_test() {
   } catch (const std::exception &) {
     return 1;
   }
+  if (!request_window_self_test()) {
+    return 1;
+  }
   std::cout << "MICROBLOSSOM_QSHELL_COYOTE_BRIDGE_PASS"
                " request_beats=13 response_beats=56 storage_bytes=4096"
                " receive_descriptors=1 completion_before_publish=1"
                " first_beat_poll=0 shell_error_72=rejected"
-               " latency_byte_exact=1 latency_stop_on_fault=1\n";
+               " latency_byte_exact=1 latency_stop_on_fault=1"
+               " request_window_layouts=2\n";
   return 0;
 }
 
