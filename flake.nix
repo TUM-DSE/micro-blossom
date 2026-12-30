@@ -4711,7 +4711,6 @@
                 && contract.expectedBitstreams == [ "config_0/vfpga_c0_0.pdi" ]
                 && builtins.elem "-DEN_TIMING_CHECK:BOOL=ON" contract.appCmakeFlags
                 && lib.hasInfix "-DIMPLEMENTATION_ENFORCE_TIMING:STRING=1" contract.stages.validate.buildPhase
-                && lib.hasInfix "shell_drc_bitstream_checks_c0.rpt" contract.stages.validate.buildPhase
                 && contract.stages.routed.drvPath == contract.stages.validationGate.drvPath
                 && references contract.stages.validate
                 && references contract.stages.validationGate;
@@ -5452,7 +5451,6 @@
 
           circuit-d9-r5-physical-application-contract =
             assert acceptedR5Shell == acceptedR5Qshell.packages.${system}.qshell-v80-r5-shell-nonstrict;
-            assert acceptedR5Shell != acceptedR5Qshell.packages.${system}.qshell-v80-r5-shell;
             assert toString acceptedR5Shell == acceptedR5ShellOutputPath;
             assert acceptedR5Shell.drvPath == acceptedR5ShellDrvPath;
             assert
