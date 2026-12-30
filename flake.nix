@@ -13,6 +13,9 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
     qshell.url = "git+ssh://git@github.com/TUM-DSE/QShell.git?ref=fix/r5-rf-shell-c2h-length-mty&rev=3f63bd1895e5a2ac441f0a9debc63e1a37a93552";
+    # Examples (lib.mkExample with the 333 MHz timing verdict). Separate from
+    # `qshell`, so the images keep their derivations when it changes.
+    qshell-tests.url = "github:TUM-DSE/QShell/17ef1d932ea784ef614d2adc36ad6761d41d762f";
     qshell-r5-accepted.follows = "qshell";
     coyote.follows = "qshell/coyote";
     # Firmware only: the R5 provider firmware with the PL packet mover (branch
@@ -4161,8 +4164,29 @@
             self.packages.${system}.microblossom-a72-lattice-surgery-layer-fusion-pipelined-max-growable-vfpga-source.accelerator;
           latticeSurgeryLayerFusionPipelinedLoop =
             self.packages.${system}.microblossom-a72-lattice-surgery-layer-fusion-pipelined-loop-vfpga-source.accelerator;
+          mkExample = inputs.qshell-tests.lib.${system}.mkExample;
+          a72LayerFusion = latticeSurgeryLayerFusion.coyoteApplicationDirectControl;
+          r5D9 = self.packages.${system}.microblossom-circuit-level-d9-v80-r5-app;
         in
         {
+          # Golden image configurations: nix build .#examples.<name>.
+          examples = {
+            a72-layer-fusion = mkExample {
+              name = "a72-layer-fusion";
+              description = "Lattice-surgery MicroBlossom with layer fusion, controlled by the V80 A72 through the direct window";
+              images.image = a72LayerFusion.hw;
+              extras.boot-image = a72LayerFusion.bootImage;
+            };
+            r5-coprocessor = mkExample {
+              name = "r5-coprocessor";
+              description = "Circuit-level d9 MicroBlossom on the QShell V80 R5 co-processor shell";
+              images = {
+                shell = r5D9.qshellPackage;
+                application = r5D9.applicationPackage;
+              };
+              extras.package = r5D9;
+            };
+          };
           microblossom-a72-accelerator = defaultAccelerator;
           microblossom-a72-lattice-surgery = latticeSurgery;
           microblossom-a72-coyote-application = defaultAccelerator.coyoteApplication;
@@ -5942,6 +5966,16 @@
               ${./src/cpu/r5-service-rust/rust-toolchain.toml} >/dev/null
             touch "$out"
           '';
+          # Every example and its images evaluate to derivations; nothing is built.
+          examples-evaluate = pkgs.writeText "microblossom-examples-evaluate" (
+            lib.concatStringsSep "\n" (
+              lib.mapAttrsToList (
+                name: example:
+                "${name} ${example.drvPath} "
+                + lib.concatStringsSep " " (lib.mapAttrsToList (_: image: image.drvPath) example.images)
+              ) self.legacyPackages.${system}.examples
+            )
+          );
         }
       );
 
