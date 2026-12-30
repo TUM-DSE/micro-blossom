@@ -4778,19 +4778,20 @@
             '';
           graph-matrix-contract =
             assert builtins.length graphSpecs == 36;
-            assert builtins.length (lib.unique (map (spec: spec.id) graphSpecs)) == 34;
+            assert builtins.length (lib.unique (map (spec: spec.id) graphSpecs)) == 36;
             assert graphOutputsPresent;
             pkgs.runCommand "microblossom-graph-matrix-contract" { nativeBuildInputs = [ pkgs.jq ]; } ''
               cat > specs.json <<'EOF'
               ${builtins.toJSON graphSpecs}
               EOF
               jq -e '
-                length == 34 and
+                length == 36 and
                 ([.[] | select(.generatorVariant == "repetition")] | length == 2) and
                 ([.[] | select(.generatorVariant == "planar")] | length == 3) and
                 ([.[] | select(.generatorVariant == "rotated")] | length == 13) and
                 ([.[] | select(.generatorVariant == "phenomenological")] | length == 8) and
                 ([.[] | select(.generatorVariant == "circuit")] | length == 8) and
+                ([.[] | select(.generatorVariant == "stim-window")] | length == 2) and
                 all(.[]; (.distance >= 3 and (.distance % 2) == 1) and
                   (.physicalErrorRate > 0) and (.maxHalfWeight > 0) and
                   (.graphSha256 | test("^[0-9a-f]{64}$")))
