@@ -42,8 +42,11 @@
       url = "github:TUM-DSE/coyote/feat/a72-direct-posted";
       flake = false;
     };
+    # coyote-nix develop: includes feat/v80-apu-application-settings, plus the
+    # board tools with fpgahog 0.5.0 (state v5, as the hosts run). Its own site
+    # (doctor-cluster-xilinx ebc5c54) supplies the tools' --board facts.
     coyote-nix = {
-      url = "github:TUM-DSE/coyote-nix/feat/v80-apu-application-settings";
+      url = "github:TUM-DSE/coyote-nix/4269e81a9f037c7eabedce9bf2ab3d53fd20796d";
       inputs.flake-utils.follows = "qshell/flake-utils";
       inputs.coyote.follows = "coyote-a72";
     };
