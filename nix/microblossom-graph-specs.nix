@@ -407,4 +407,35 @@
     edgeNum = 13073;
     virtualVertexNum = 273;
   }
+  # Sliding-window decoding (QShell residual forwarding): the disjoint union of
+  # the Z-detector graphs of the three windows of a d=5, 19-round Stim SI1000
+  # memory-Z shot (n_com = n_buf = 5), and the one-window whole-shot graph.
+  {
+    id = "stim-window-d5";
+    generatorVariant = "stim-window";
+    distance = 5;
+    physicalErrorRate = 0.002;
+    maxHalfWeight = 7;
+    measurementRounds = 19;
+    initializer = ../resources/graphs/stim-window/d5-r19-window5-p0.002.initializer.json;
+    windowTable = ../resources/graphs/stim-window/d5-r19-window5-p0.002.window-table.json;
+    graphSha256 = "2ffad36d9ba5083814eaa19104c2a229e0d32899e76c3367c49350e4d80b54d4";
+    vertexNum = 390;
+    edgeNum = 1587;
+    virtualVertexNum = 30;
+  }
+  {
+    id = "stim-whole-d5";
+    generatorVariant = "stim-window";
+    distance = 5;
+    physicalErrorRate = 0.002;
+    maxHalfWeight = 7;
+    measurementRounds = 19;
+    initializer = ../resources/graphs/stim-window/d5-r19-whole-p0.002.initializer.json;
+    windowTable = ../resources/graphs/stim-window/d5-r19-whole-p0.002.window-table.json;
+    graphSha256 = "b43085de77431c690954b9168d5500cda85501ed8c094f9abc0433b886f8df89";
+    vertexNum = 260;
+    edgeNum = 1085;
+    virtualVertexNum = 20;
+  }
 ]
