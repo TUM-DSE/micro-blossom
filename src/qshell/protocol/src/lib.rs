@@ -787,8 +787,7 @@ impl<Link: BeatLink> QshellRecordLink<Link> {
         }
         if get_u32(&first.data, qshell_abi::offset::CONTEXT_ID) != self.route.context_id
             || get_u32(&first.data, qshell_abi::offset::ROUND_ID) != self.round_id
-            || get_u32(&first.data, qshell_abi::offset::SCHEMA_ID)
-                != microblossom_schema::RESPONSE
+            || get_u32(&first.data, qshell_abi::offset::SCHEMA_ID) != microblossom_schema::RESPONSE
             || get_u32(&first.data, qshell_abi::offset::DESTINATION_ENDPOINT_ID)
                 != self.route.source_endpoint_id
             || get_u32(&first.data, qshell_abi::offset::ROUTE_CAPABILITY_ID)

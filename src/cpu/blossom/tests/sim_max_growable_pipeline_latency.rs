@@ -41,7 +41,15 @@ fn find_file(root: &std::path::Path, name: &str) -> Option<std::path::PathBuf> {
 fn generate_rtl(java: &str, jar: &str, graph: &str, latency: u32, out: &std::path::Path) -> String {
     std::fs::create_dir_all(out).unwrap();
     let status = std::process::Command::new(java)
-        .args(["-Xmx4G", "-cp", jar, "microblossom.MicroBlossomBusGenerator", "--graph", graph, "--output-dir"])
+        .args([
+            "-Xmx4G",
+            "-cp",
+            jar,
+            "microblossom.MicroBlossomBusGenerator",
+            "--graph",
+            graph,
+            "--output-dir",
+        ])
         .arg(out)
         .args([
             "--bus-type",
@@ -116,5 +124,8 @@ fn simulator_elaborates_generator_rtl_for_latency_2() {
         normalized_rtl(&generated),
         "simulated RTL differs from the generator at latency 2"
     );
-    println!("SIM_MAX_GROWABLE_PIPELINE_LATENCY_RTL identical lines={}", simulated.lines().count());
+    println!(
+        "SIM_MAX_GROWABLE_PIPELINE_LATENCY_RTL identical lines={}",
+        simulated.lines().count()
+    );
 }

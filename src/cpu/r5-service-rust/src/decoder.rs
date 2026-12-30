@@ -443,16 +443,15 @@ pub struct DecodeTimingCell(UnsafeCell<DecodeTiming>);
 unsafe impl Sync for DecodeTimingCell {}
 
 #[no_mangle]
-pub static MICROBLOSSOM_RUST_DECODE_TIMING: DecodeTimingCell = DecodeTimingCell(UnsafeCell::new(
-    DecodeTiming {
+pub static MICROBLOSSOM_RUST_DECODE_TIMING: DecodeTimingCell =
+    DecodeTimingCell(UnsafeCell::new(DecodeTiming {
         magic: 0,
         phases: 0,
         decodes: 0,
         last: [0; DECODE_TIMING_PHASES],
         maximum: [0; DECODE_TIMING_PHASES],
         sum: [0; DECODE_TIMING_PHASES],
-    },
-));
+    }));
 
 /// Reads the Cortex-R5 PMU cycle counter. Zero on other targets.
 #[cfg(all(target_arch = "arm", not(test)))]

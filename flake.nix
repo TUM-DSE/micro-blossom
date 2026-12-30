@@ -2132,7 +2132,7 @@
                 runnerBinary = "microblossom_circuit_d3_coprocessor";
                 rustService = true;
                 rpuDirect = true;
-                rustArchiveSha256 = "4562599b3e6677be83f9f4a385dafdc9f5661223386e410b1ecf0e809f265726";
+                rustArchiveSha256 = "2e331d7aeacc21d0af22fff3a6bd05d07de8df46e35580f5651f4f1151bc74e5";
               })
               (mkR5ServiceDefinition {
                 key = "circuit-level-d9";
@@ -2141,7 +2141,7 @@
                 runnerBinary = "microblossom_circuit_d9_coprocessor";
                 rustService = true;
                 rpuDirect = true;
-                rustArchiveSha256 = "3f73d8ce946d2a08abbc79eb31861c21a891569960c2a4ea2406c049eaa5fd13";
+                rustArchiveSha256 = "c131c8c73fa13069572ccd2be447d6d84e5a970e8d6d36da8fce2659446f90b9";
               })
               (mkR5ServiceDefinition {
                 key = "circuit-level-d3-offloading";
@@ -2150,7 +2150,7 @@
                 outputPrefix = "microblossom-circuit-level-d3-offloading";
                 runnerBinary = "microblossom_circuit_d3_offloading_coprocessor";
                 rustService = true;
-                rustArchiveSha256 = "224be98402e28eeeccd949535c919e1c00267fe78b7f9e0a0ff000bff082492d";
+                rustArchiveSha256 = "6344e70d8556a45ab74067ceb9d486529e6724708debe95c4cdd1068e432c72b";
               })
               (mkR5ServiceDefinition {
                 key = "circuit-level-d9-offloading";
@@ -2159,7 +2159,7 @@
                 outputPrefix = "microblossom-circuit-level-d9-offloading";
                 runnerBinary = "microblossom_circuit_d9_offloading_coprocessor";
                 rustService = true;
-                rustArchiveSha256 = "186bde3427018f46a3f794d40ebe21bd3c0e05e9f84597f163410b1cba428674";
+                rustArchiveSha256 = "143d276225682f45da04174c6fc4d05f376f55220dda0cb562f4911e6fc8133a";
               })
               (mkR5ServiceDefinition {
                 key = "stim-window-d5";
@@ -2865,9 +2865,7 @@
                   postCheck = ''
                     python3 check_r5_binary.py \
                       --kind elf --input build/r5.elf \
-                      --require-function microblossom_rust_service_decode${
-                        lib.optionalString definition.windowService "_zeroed"
-                      } \
+                      --require-function microblossom_rust_service_decode${lib.optionalString definition.windowService "_zeroed"} \
                       --require-object microblossom_rust_service_contract \
                       --output r5-binary-policy.json
                     grep -F 'rust-service/libmicroblossom_r5_service.a' build/r5.map >/dev/null
@@ -3612,10 +3610,7 @@
                       --qshell-revision ${v80R5QshellRevision} \
                       --coyote-revision ${v80R5CoyoteRevision} \
                       --coyote-nix-revision ${v80R5CoyoteNixRevision} \
-                      --implementation-revision ${implementationRevision} ${
-                        lib.optionalString service.windowService
-                          "--window-request-payload-bytes ${toString windowRequestPayloadBytes}"
-                      }
+                      --implementation-revision ${implementationRevision} ${lib.optionalString service.windowService "--window-request-payload-bytes ${toString windowRequestPayloadBytes}"}
                     ln -s ${application} "$out/packages/application"
                     ln -s ${shellPackage} "$out/packages/shell"
                     ln -s ${service.firmware} "$out/packages/firmware"
@@ -3737,7 +3732,9 @@
                 sourceRoot="$sourceRoot/src/cpu/r5-service-rust"
               '';
               MICROBLOSSOM_R5_GRAPH_MODULE = "${graphContractRoot}/microblossom_graph.rs";
-              MICROBLOSSOM_R5_CORRECTION_TABLE = r5CorrectionTableBlob service.key r5ServiceDefinitions.${service.key};
+              MICROBLOSSOM_R5_CORRECTION_TABLE =
+                r5CorrectionTableBlob service.key
+                  r5ServiceDefinitions.${service.key};
               MICROBLOSSOM_SKIP_CBINDGEN = "1";
               RUSTFLAGS = "--remap-path-prefix=${r5RustSource}=.";
               buildPhaseCargoCommand = "cargo test --profile release --locked --lib${featureArgs} --no-run";
@@ -3978,7 +3975,9 @@
               "${prefix}-r5-service-source" = service.source;
               "${prefix}-r5-rust-service" = service.rustService;
               "${prefix}-r5-rust-materializer-test" = r5RustMaterializerTests.${service.key};
-              "${prefix}-r5-correction-table" = mkR5CorrectionTable service.key r5ServiceDefinitions.${service.key};
+              "${prefix}-r5-correction-table" =
+                mkR5CorrectionTable service.key
+                  r5ServiceDefinitions.${service.key};
               "${prefix}-r5-rust-service-model-library" = r5RustServiceModelLibraries.${service.key};
               "${prefix}-r5-service-firmware" = service.firmware;
               "${prefix}-coprocessor-run" = service.runnerPackage;
