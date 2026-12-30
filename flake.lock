@@ -84,17 +84,17 @@
         "site": "site"
       },
       "locked": {
-        "lastModified": 1798636217,
-        "narHash": "sha256-GwoopdLW87Mpf0DIM92rbWRNTW6ZHTnTAigOCZ2PEdI=",
+        "lastModified": 1798653484,
+        "narHash": "sha256-XlgjwOuXJrBheN36WuhwkH7gpe3hgeS4syKXz/uxHxY=",
         "owner": "TUM-DSE",
         "repo": "coyote-nix",
-        "rev": "4269e81a9f037c7eabedce9bf2ab3d53fd20796d",
+        "rev": "d86ee5ef2adbb91310448b278f14890d402fa825",
         "type": "github"
       },
       "original": {
         "owner": "TUM-DSE",
         "repo": "coyote-nix",
-        "rev": "4269e81a9f037c7eabedce9bf2ab3d53fd20796d",
+        "rev": "d86ee5ef2adbb91310448b278f14890d402fa825",
         "type": "github"
       }
     },
@@ -989,17 +989,17 @@
         ]
       },
       "locked": {
-        "lastModified": 1798628937,
+        "lastModified": 1798638766,
         "narHash": "sha256-AspuIUp6WhlaaSpa7GLssfiRG2FMBVEu2daa4aqRUB0=",
         "owner": "TUM-DSE",
         "repo": "fpga-nix",
-        "rev": "9e1b273a2b4ac7972de1615aa2015833eaeb883b",
+        "rev": "35a47e0cab7b9ccead2b783494097463ed8535b4",
         "type": "github"
       },
       "original": {
         "owner": "TUM-DSE",
+        "ref": "develop",
         "repo": "fpga-nix",
-        "rev": "9e1b273a2b4ac7972de1615aa2015833eaeb883b",
         "type": "github"
       }
     },
@@ -1046,17 +1046,17 @@
         ]
       },
       "locked": {
-        "lastModified": 1798633707,
-        "narHash": "sha256-85QQVLhYhAUvzpLifWYtsEwNH7X1cVO9fmOwwuhWDyY=",
+        "lastModified": 1798653419,
+        "narHash": "sha256-Mxh4QR7netFtyK/KhbTG8ZOshbiuk4HaM7lih/jONco=",
         "owner": "taugoust",
         "repo": "fpgahog",
-        "rev": "89ee83102568cb9ebaa272af214c125a0bd935b1",
+        "rev": "e1e9c8eb120f52dca2656cebe0dcffef1e3c8869",
         "type": "github"
       },
       "original": {
         "owner": "taugoust",
+        "ref": "develop",
         "repo": "fpgahog",
-        "rev": "89ee83102568cb9ebaa272af214c125a0bd935b1",
         "type": "github"
       }
     },

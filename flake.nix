@@ -46,7 +46,7 @@
     # board tools with fpgahog 0.5.0 (state v5, as the hosts run). Its site
     # (doctor-cluster-xilinx develop) supplies the tools' --board facts.
     coyote-nix = {
-      url = "github:TUM-DSE/coyote-nix/4269e81a9f037c7eabedce9bf2ab3d53fd20796d";
+      url = "github:TUM-DSE/coyote-nix/d86ee5ef2adbb91310448b278f14890d402fa825";
       inputs.flake-utils.follows = "qshell/flake-utils";
       inputs.coyote.follows = "coyote-a72";
       inputs.site.url = "github:TUM-DSE/doctor-cluster-xilinx/develop";
