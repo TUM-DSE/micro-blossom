@@ -759,21 +759,67 @@
             withLayerFusion a72LatticeSurgeryConfig
           );
           # d=3 circuit-level memory (3 rounds), the smallest graph with rounds
-          a72CircuitD3LayerFusion =
-            mkOverridableA72Accelerator "microblossom-a72-circuit-level-d3-layer-fusion"
-              (
-                withLayerFusion (
-                  a72Accelerator
-                  // {
-                    graphId = "circuit-level-d3";
-                    graph = "${
-                      graphMatrix."circuit-level-d3".fixture
-                    }/share/microblossom/fixtures/circuit-level-d3-v1/graph.json";
-                    # every real vertex (12 of 19)
-                    maxDefects = 12;
-                  }
-                )
-              );
+          a72CircuitD3Config = a72Accelerator // {
+            graphId = "circuit-level-d3";
+            graph = "${
+              graphMatrix."circuit-level-d3".fixture
+            }/share/microblossom/fixtures/circuit-level-d3-v1/graph.json";
+            # every real vertex (12 of 19)
+            maxDefects = 12;
+          };
+          a72CircuitD3LayerFusion = mkOverridableA72Accelerator "microblossom-a72-circuit-level-d3-layer-fusion" (
+            withLayerFusion a72CircuitD3Config
+          );
+
+          # A register between the looper's instruction (the loop-back grow
+          # computed from the convergecast maximum growth) and the dual
+          # module's control fanout (generator option --broadcast-delay 1).
+          # It takes that path out of one slow-clock cycle at the cost of one
+          # more cycle per instruction round trip.
+          withRegisteredBroadcast =
+            config:
+            config
+            // {
+              broadcastDelay = 1;
+              simEnv = config.simEnv // {
+                BROADCAST_DELAY = "1";
+              };
+            };
+          a72LatticeSurgeryLayerFusionRegisteredBroadcast = mkOverridableA72Accelerator "microblossom-a72-lattice-surgery-layer-fusion-registered-broadcast" (
+            withRegisteredBroadcast (withLayerFusion a72LatticeSurgeryConfig)
+          );
+          a72CircuitD3LayerFusionRegisteredBroadcast = mkOverridableA72Accelerator "microblossom-a72-circuit-level-d3-layer-fusion-registered-broadcast" (
+            withRegisteredBroadcast (withLayerFusion a72CircuitD3Config)
+          );
+
+          # Two register stages inside the max-growable convergecast tree
+          # (generator option --max-growable-pipeline-latency 2; one stage
+          # holds at most 256 candidates and the lattice-surgery graph has
+          # 900). They split the path from the control fanout through the
+          # vertices and edges into the selected maximum growth, at the cost
+          # of two more cycles per instruction round trip.
+          withPipelinedMaxGrowable =
+            config:
+            config
+            // {
+              maxGrowablePipelineLatency = 2;
+              simEnv = config.simEnv // {
+                MAX_GROWABLE_PIPELINE_LATENCY = "2";
+              };
+            };
+          a72LatticeSurgeryLayerFusionPipelinedMaxGrowable = mkOverridableA72Accelerator "microblossom-a72-lattice-surgery-layer-fusion-pipelined-max-growable" (
+            withPipelinedMaxGrowable (withLayerFusion a72LatticeSurgeryConfig)
+          );
+          a72CircuitD3LayerFusionPipelinedMaxGrowable = mkOverridableA72Accelerator "microblossom-a72-circuit-level-d3-layer-fusion-pipelined-max-growable" (
+            withPipelinedMaxGrowable (withLayerFusion a72CircuitD3Config)
+          );
+          # both registers of the instruction loop
+          a72LatticeSurgeryLayerFusionPipelinedLoop = mkOverridableA72Accelerator "microblossom-a72-lattice-surgery-layer-fusion-pipelined-loop" (
+            withRegisteredBroadcast (withPipelinedMaxGrowable (withLayerFusion a72LatticeSurgeryConfig))
+          );
+          a72CircuitD3LayerFusionPipelinedLoop = mkOverridableA72Accelerator "microblossom-a72-circuit-level-d3-layer-fusion-pipelined-loop" (
+            withRegisteredBroadcast (withPipelinedMaxGrowable (withLayerFusion a72CircuitD3Config))
+          );
 
           d3GoldenDecode = craneLib.mkCargoDerivation (
             hostCommonArgs
@@ -2327,6 +2373,35 @@
           microblossom-a72-lattice-surgery-layer-fusion-sim-e2e = a72LatticeSurgeryLayerFusion.simE2e;
           microblossom-a72-circuit-level-d3-layer-fusion-accelerator-rtl = a72CircuitD3LayerFusion.rtl;
           microblossom-a72-circuit-level-d3-layer-fusion-sim-e2e = a72CircuitD3LayerFusion.simE2e;
+          microblossom-a72-lattice-surgery-layer-fusion-registered-broadcast-accelerator-rtl =
+            a72LatticeSurgeryLayerFusionRegisteredBroadcast.rtl;
+          microblossom-a72-lattice-surgery-layer-fusion-registered-broadcast-vfpga-source =
+            a72LatticeSurgeryLayerFusionRegisteredBroadcast.vfpgaSource
+            // {
+              accelerator = a72LatticeSurgeryLayerFusionRegisteredBroadcast;
+            };
+          microblossom-a72-lattice-surgery-layer-fusion-registered-broadcast-sim-e2e =
+            a72LatticeSurgeryLayerFusionRegisteredBroadcast.simE2e;
+          microblossom-a72-circuit-level-d3-layer-fusion-registered-broadcast-sim-e2e =
+            a72CircuitD3LayerFusionRegisteredBroadcast.simE2e;
+          microblossom-a72-lattice-surgery-layer-fusion-pipelined-max-growable-vfpga-source =
+            a72LatticeSurgeryLayerFusionPipelinedMaxGrowable.vfpgaSource
+            // {
+              accelerator = a72LatticeSurgeryLayerFusionPipelinedMaxGrowable;
+            };
+          microblossom-a72-lattice-surgery-layer-fusion-pipelined-max-growable-sim-e2e =
+            a72LatticeSurgeryLayerFusionPipelinedMaxGrowable.simE2e;
+          microblossom-a72-circuit-level-d3-layer-fusion-pipelined-max-growable-sim-e2e =
+            a72CircuitD3LayerFusionPipelinedMaxGrowable.simE2e;
+          microblossom-a72-lattice-surgery-layer-fusion-pipelined-loop-vfpga-source =
+            a72LatticeSurgeryLayerFusionPipelinedLoop.vfpgaSource
+            // {
+              accelerator = a72LatticeSurgeryLayerFusionPipelinedLoop;
+            };
+          microblossom-a72-lattice-surgery-layer-fusion-pipelined-loop-sim-e2e =
+            a72LatticeSurgeryLayerFusionPipelinedLoop.simE2e;
+          microblossom-a72-circuit-level-d3-layer-fusion-pipelined-loop-sim-e2e =
+            a72CircuitD3LayerFusionPipelinedLoop.simE2e;
           microblossom-d3-qshell-golden-decode = d3QshellGoldenDecode;
           microblossom-d3-graph = d3Fixture;
           microblossom-d3-rtl = d3Rtl;
@@ -2392,6 +2467,12 @@
           latticeSurgery = self.packages.${system}.microblossom-a72-lattice-surgery-vfpga-source.accelerator;
           latticeSurgeryLayerFusion =
             self.packages.${system}.microblossom-a72-lattice-surgery-layer-fusion-vfpga-source.accelerator;
+          latticeSurgeryLayerFusionRegisteredBroadcast =
+            self.packages.${system}.microblossom-a72-lattice-surgery-layer-fusion-registered-broadcast-vfpga-source.accelerator;
+          latticeSurgeryLayerFusionPipelinedMaxGrowable =
+            self.packages.${system}.microblossom-a72-lattice-surgery-layer-fusion-pipelined-max-growable-vfpga-source.accelerator;
+          latticeSurgeryLayerFusionPipelinedLoop =
+            self.packages.${system}.microblossom-a72-lattice-surgery-layer-fusion-pipelined-loop-vfpga-source.accelerator;
         in
         {
           microblossom-a72-accelerator = defaultAccelerator;
@@ -2405,6 +2486,12 @@
             latticeSurgeryLayerFusion.coyoteApplication;
           microblossom-a72-lattice-surgery-layer-fusion-direct-control-coyote-application =
             latticeSurgeryLayerFusion.coyoteApplicationDirectControl;
+          microblossom-a72-lattice-surgery-layer-fusion-registered-broadcast-coyote-application =
+            latticeSurgeryLayerFusionRegisteredBroadcast.coyoteApplication;
+          microblossom-a72-lattice-surgery-layer-fusion-pipelined-max-growable-coyote-application =
+            latticeSurgeryLayerFusionPipelinedMaxGrowable.coyoteApplication;
+          microblossom-a72-lattice-surgery-layer-fusion-pipelined-loop-coyote-application =
+            latticeSurgeryLayerFusionPipelinedLoop.coyoteApplication;
         }
       );
 
