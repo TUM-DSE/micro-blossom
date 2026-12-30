@@ -12,7 +12,7 @@
       url = "github:numtide/treefmt-nix";
       inputs.nixpkgs.follows = "nixpkgs";
     };
-    qshell.url = "git+ssh://git@github.com/TUM-DSE/QShell.git?ref=perf/r5-lpd-fast-clock&rev=3d1841b160ed44d0abdc72aeeded5b5969f53ac8";
+    qshell.url = "git+ssh://git@github.com/TUM-DSE/QShell.git?ref=feat/r5-direct-ctrl&rev=98e7564e6a879c00e4cbb62452d923e706c34385";
     qshell-r5-accepted.follows = "qshell";
     coyote.follows = "qshell/coyote";
     # coyote-nix keeps its own nixpkgs pin: the V80 A72 application
@@ -2026,6 +2026,7 @@
               rustArchiveSha256 ? null,
               linkMapOnly ? false,
               acceleratorVariant ? null,
+              rpuDirect ? false,
             }:
             let
               spec = graphSpecById specId;
@@ -2061,6 +2062,7 @@
                 linkMapOnly
                 graphEntry
                 offloading
+                rpuDirect
                 ;
               # Firmware and application MMIO ABI identity: the graph, plus the
               # accelerator variant whose hardware flags the firmware accepts.
@@ -2086,6 +2088,7 @@
                 outputPrefix = "microblossom-circuit-level-d3";
                 runnerBinary = "microblossom_circuit_d3_coprocessor";
                 rustService = true;
+                rpuDirect = true;
                 rustArchiveSha256 = "d0c05d8c66b1ac25ff6b2d7962b96556e1d24cd8646785b56b58fe96668327ac";
               })
               (mkR5ServiceDefinition {
@@ -2094,6 +2097,7 @@
                 outputPrefix = "microblossom-circuit-level-d9";
                 runnerBinary = "microblossom_circuit_d9_coprocessor";
                 rustService = true;
+                rpuDirect = true;
                 rustArchiveSha256 = "909942cdff006aad26334cbfe46e1c89bee7965faee970a0aa751db2ca17321d";
               })
               (mkR5ServiceDefinition {
@@ -2689,6 +2693,7 @@
                     })
                     (builtins.toJSON r5PlatformContract)
                   ]
+                  ++ lib.optional definition.rpuDirect "microblossom-rpu-direct-v1"
                   ++ lib.optionals definition.linkMapOnly [
                     (builtins.hashFile "sha256" ./src/cpu/r5-service/linker.d15-map-only.ld)
                   ]
@@ -2745,7 +2750,8 @@
                 ]
                 ++ lib.optionals (rustService != null) [
                   "RUST_SERVICE_ARCHIVE=rust-service/libmicroblossom_r5_service.a"
-                ];
+                ]
+                ++ lib.optional definition.rpuDirect "RPU_DIRECT=1";
                 # The Arm R5 toolchain wrappers run inside the site's Xilinx shell.
                 extraAttrs = {
                   FPGA_NIX_XILINX_SHELL = "${doctor.xilinxShell}/bin/xilinx-shell";
