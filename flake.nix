@@ -15,6 +15,16 @@
     qshell.url = "git+ssh://git@github.com/TUM-DSE/QShell.git?ref=fix/r5-rf-shell-c2h-length-mty&rev=3f63bd1895e5a2ac441f0a9debc63e1a37a93552";
     qshell-r5-accepted.follows = "qshell";
     coyote.follows = "qshell/coyote";
+    # Host software only: QShell's host library and CLI (qshell-host) are
+    # compiled against this Coyote, whose host library selects the device
+    # namespace from the existing nodes, so the bridge and the qshell CLI open
+    # the legacy (coyote_fpga_*) or the isolated (coyote_<family>_fpga_*)
+    # driver's nodes without COYOTE_DEVICE_PREFIX. The ioctl/mmap ABI is
+    # unchanged; the shells and applications keep `coyote`.
+    host-coyote = {
+      url = "github:TUM-DSE/coyote/bb2f2cd305df3a519b5cb77ddffcdc3a02cf609b";
+      flake = false;
+    };
     # Firmware only: the R5 provider firmware with the PL packet mover (branch
     # feat/r5-provider-pl-mover; the shell's Coyote plus firmware-only commits). Only the
     # R5 service firmware reads it; the shell and applications keep `coyote`.
@@ -132,7 +142,9 @@
           qshellAbiSource = qshellLib.qshellAbiSource;
           qshellContractSource = qshellLib.qshellContractSource;
           qshellAbiSpec = builtins.fromJSON (builtins.readFile "${qshellContractSource}/abi/qshell-abi.json");
-          qshellHostPackage = qshell.packages.${system}.qshell-host;
+          qshellHostPackage = qshell.packages.${system}.qshell-host.overrideAttrs {
+            COYOTE_ROOT = inputs.host-coyote;
+          };
           qshellU280Shell = qshell.packages.${system}.qshell-u280-shell;
           qshellV80CoprocessorShell = qshell.packages.${system}.qshell-v80-r5-shell;
           # The same R5 shell with residual-syndrome forwarding, for the window services.
@@ -180,10 +192,13 @@
               doctor.xilinxShell
             ];
           };
+          # The isolated per-platform drivers (coyote_driver_versal,
+          # coyote_driver_ultrascale_plus); "legacy" builds coyote_driver.
           coyoteDriverPackages = coyoteNix.lib.mkCoyoteDriverPackages {
             inherit pkgs;
             coyoteRoot = coyote;
             inherit (doctor) driverKernels targetPlatforms;
+            driverVariant = combo: combo.targetPlatform;
           };
 
           rustToolchain = fenix.packages.${system}.fromToolchainFile {
