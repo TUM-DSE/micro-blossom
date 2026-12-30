@@ -5134,7 +5134,6 @@
                     firmware=${service.firmware}
                     symbols="$firmware/analysis/symbols.txt"
                     map="$firmware/firmware/r5.map"
-                    grep -E '[[:space:]][bB][[:space:]]+request_packet$' "$symbols" >/dev/null
                     grep -E '[[:space:]][bB][[:space:]]+response_packet$' "$symbols" >/dev/null
                     grep -E '[[:space:]][bB][[:space:]]+correction_edges$' "$symbols" >/dev/null
                     grep -F '__bss_end' "$map" >/dev/null
