@@ -105,6 +105,7 @@
             "src/cpu/blossom/src/util.rs"
             "src/cpu/blossom/tests/nix_d3_golden.rs"
             "src/cpu/blossom/tests/nix_d3_qshell_golden.rs"
+            "src/cpu/blossom/tests/sim_max_growable_pipeline_latency.rs"
             "src/cpu/a72/src/*.rs"
             "src/cpu/embedded/build.rs"
             "src/cpu/r5-service-rust/**/*.rs"
@@ -908,6 +909,47 @@
               '';
               meta = {
                 description = "Golden d3 primal/AXI4-dual decode comparison";
+                license = lib.licenses.mit;
+                platforms = systems;
+              };
+            }
+          );
+
+          simMaxGrowablePipelineLatency = craneLib.mkCargoDerivation (
+            hostCommonArgs
+            // {
+              pname = "microblossom-sim-max-growable-pipeline-latency";
+              cargoArtifacts = hostCargoArtifacts;
+              nativeBuildInputs = [
+                pkgs.coreutils
+                pkgs.gnumake
+                pkgs.jdk11
+                pkgs.stdenv.cc
+                verilator_5_014
+              ];
+              buildPhaseCargoCommand = "cargo test --profile release --locked --test sim_max_growable_pipeline_latency --no-run";
+              doCheck = true;
+              checkPhaseCargoCommand = ''
+                export JAVA=${pkgs.jdk11}/bin/java
+                export MICROBLOSSOM_SCALA_JAR=${microblossomScala}/share/java/microblossom.jar
+                export MICROBLOSSOM_SIM_GRAPH=${d3Fixture}/share/microblossom/fixtures/code-capacity-repetition-d3-v1/graph.json
+                export MICROBLOSSOM_SIM_WORKDIR="$TMPDIR/sim"
+                export MICROBLOSSOM_JAVA_HEAP=4G
+                mkdir -p "$MICROBLOSSOM_SIM_WORKDIR"
+
+                timeout 900 cargo test --profile release --locked \
+                  --test sim_max_growable_pipeline_latency -- --nocapture 2>&1 | tee "$TMPDIR/latency.log"
+                grep -F 'SIM_MAX_GROWABLE_PIPELINE_LATENCY_RTL identical' \
+                  "$TMPDIR/latency.log" >/dev/null
+              '';
+              doInstallCargoArtifacts = false;
+              installPhaseCommand = ''
+                mkdir -p "$out"
+                cp "$TMPDIR/latency.log" "$out/latency.log"
+                verilator --version > "$out/verilator-version.txt"
+              '';
+              meta = {
+                description = "Simulator elaborates the generator RTL for max growable pipeline latency 2";
                 license = lib.licenses.mit;
                 platforms = systems;
               };
@@ -3790,6 +3832,7 @@
           microblossom-a72-circuit-level-d3-layer-fusion-pipelined-loop-sim-e2e =
             a72CircuitD3LayerFusionPipelinedLoop.simE2e;
           microblossom-d3-qshell-golden-decode = d3QshellGoldenDecode;
+          microblossom-sim-max-growable-pipeline-latency = simMaxGrowablePipelineLatency;
           microblossom-d3-graph = d3Fixture;
           microblossom-d3-rtl = d3Rtl;
           microblossom-d3-qshell-core = d3QshellCore;
