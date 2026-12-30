@@ -2225,17 +2225,17 @@
         "nixpkgs": "nixpkgs_3"
       },
       "locked": {
-        "lastModified": 1798627978,
+        "lastModified": 1798638766,
         "narHash": "sha256-onJIwXkUjxuziLmedruCgpR0r6tGgrJt6NjdBJJ3loM=",
         "owner": "TUM-DSE",
         "repo": "doctor-cluster-xilinx",
-        "rev": "ebc5c54fb73a8c87f4202c27b69409b3ffeaa39c",
+        "rev": "3ba08a72bd3386d54b4c2d91ccf690f0811ac27c",
         "type": "github"
       },
       "original": {
         "owner": "TUM-DSE",
+        "ref": "develop",
         "repo": "doctor-cluster-xilinx",
-        "rev": "ebc5c54fb73a8c87f4202c27b69409b3ffeaa39c",
         "type": "github"
       }
     },

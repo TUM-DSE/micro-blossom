@@ -43,12 +43,13 @@
       flake = false;
     };
     # coyote-nix develop: includes feat/v80-apu-application-settings, plus the
-    # board tools with fpgahog 0.5.0 (state v5, as the hosts run). Its own site
-    # (doctor-cluster-xilinx ebc5c54) supplies the tools' --board facts.
+    # board tools with fpgahog 0.5.0 (state v5, as the hosts run). Its site
+    # (doctor-cluster-xilinx develop) supplies the tools' --board facts.
     coyote-nix = {
       url = "github:TUM-DSE/coyote-nix/4269e81a9f037c7eabedce9bf2ab3d53fd20796d";
       inputs.flake-utils.follows = "qshell/flake-utils";
       inputs.coyote.follows = "coyote-a72";
+      inputs.site.url = "github:TUM-DSE/doctor-cluster-xilinx/develop";
     };
     doctor-cluster-xilinx.follows = "qshell/doctor-cluster-xilinx";
   };
