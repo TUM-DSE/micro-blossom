@@ -12,7 +12,7 @@
       url = "github:numtide/treefmt-nix";
       inputs.nixpkgs.follows = "nixpkgs";
     };
-    qshell.url = "git+ssh://git@github.com/TUM-DSE/QShell.git?ref=fix/v80-static-floorplan-coyote-pin&rev=e141e47304a8b60ef2c89c9ffe07c66781d32afe";
+    qshell.url = "git+ssh://git@github.com/TUM-DSE/QShell.git?ref=perf/r5-lpd-fast-clock&rev=3d1841b160ed44d0abdc72aeeded5b5969f53ac8";
     qshell-r5-accepted.follows = "qshell";
     coyote.follows = "qshell/coyote";
     # coyote-nix keeps its own nixpkgs pin: the V80 A72 application
