@@ -3737,6 +3737,7 @@
                 sourceRoot="$sourceRoot/src/cpu/r5-service-rust"
               '';
               MICROBLOSSOM_R5_GRAPH_MODULE = "${graphContractRoot}/microblossom_graph.rs";
+              MICROBLOSSOM_R5_CORRECTION_TABLE = r5CorrectionTableBlob service.key r5ServiceDefinitions.${service.key};
               MICROBLOSSOM_SKIP_CBINDGEN = "1";
               RUSTFLAGS = "--remap-path-prefix=${r5RustSource}=.";
               buildPhaseCargoCommand = "cargo test --profile release --locked --lib${featureArgs} --no-run";
