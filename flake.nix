@@ -12,7 +12,7 @@
       url = "github:numtide/treefmt-nix";
       inputs.nixpkgs.follows = "nixpkgs";
     };
-    qshell.url = "git+ssh://git@github.com/TUM-DSE/QShell.git?ref=feature/r5-residual-forwarding-shell&rev=6bea66734c7cc7ec0293971e4e5a1b16df6e2065";
+    qshell.url = "git+ssh://git@github.com/TUM-DSE/QShell.git?ref=fix/r5-rf-shell-c2h-length-mty&rev=3f63bd1895e5a2ac441f0a9debc63e1a37a93552";
     qshell-r5-accepted.follows = "qshell";
     coyote.follows = "qshell/coyote";
     # Firmware only: the R5 provider firmware with the PL packet mover (branch
