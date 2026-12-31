@@ -30,10 +30,16 @@ let
     verilator_5_014
     ;
 
-  graphSpecById =
-    id: lib.findFirst (spec: spec.id == id) (throw "missing MicroBlossom graph spec: ${id}") graphSpecs;
+  missingGraphSpec = id: throw "missing MicroBlossom graph spec: ${id}";
+  graphSpecById = id: lib.findFirst (spec: spec.id == id) (missingGraphSpec id) graphSpecs;
 
   packetBeats = bytes: builtins.div (bytes + 63) 64;
+  rustServiceFileSha256 =
+    name:
+    let
+      file = ../src/cpu/r5-service-rust + "/${name}";
+    in
+    builtins.hashFile "sha256" file;
 
   mkR5ServiceDefinition =
     {
@@ -174,7 +180,10 @@ let
   mkR5CorrectionTable =
     name: definition:
     let
-      graphContractRoot = "${graphServiceContracts.${name}}/share/microblossom/r5-service/${definition.spec.id}-v1";
+      graphContractRoot = lib.concatStrings [
+        "${graphServiceContracts.${name}}/share/microblossom/r5-service"
+        "/${definition.spec.id}-v1"
+      ];
     in
     pkgs.runCommand "${definition.outputPrefix}-r5-correction-table-0.1.0"
       { nativeBuildInputs = [ pkgs.python3 ]; }
@@ -217,9 +226,9 @@ let
             (builtins.hashFile "sha256" ../src/cpu/r5-service-rust/src/lib.rs)
             (builtins.hashFile "sha256" ../src/cpu/r5-service-rust/src/materializer.rs)
             (builtins.hashFile "sha256" ../src/cpu/r5-service-rust/src/correction_table.rs)
-            (builtins.hashFile "sha256" ../src/cpu/r5-service-rust/tools/generate_correction_table.py)
+            (rustServiceFileSha256 "tools/generate_correction_table.py")
             (builtins.hashString "sha256" (toString r5RustSource))
-            (builtins.hashFile "sha256" ../src/cpu/r5-service-rust/include/microblossom_rust_service.h)
+            (rustServiceFileSha256 "include/microblossom_rust_service.h")
             (builtins.hashFile "sha256" ../src/cpu/r5-service/check_r5_binary.py)
             (builtins.hashFile "sha256" ../src/qshell/tools/build_graph_service_contract.py)
           ]
@@ -342,7 +351,8 @@ let
         expected_archive_sha256='${expectedArchiveSha256}'
         if [ -n "$expected_archive_sha256" ]; then
           if [ "$archive_sha256" != "$expected_archive_sha256" ]; then
-            echo "R5 archive integrity mismatch: expected $expected_archive_sha256, built $archive_sha256" >&2
+            echo "R5 archive integrity mismatch: expected $expected_archive_sha256," \
+              "built $archive_sha256" >&2
             exit 1
           fi
         fi
@@ -453,7 +463,8 @@ let
       MICROBLOSSOM_SKIP_CBINDGEN = "1";
       RUSTFLAGS = "--remap-path-prefix=${r5RustSource}=.";
       buildPhaseCargoCommand = ''
-        export MICROBLOSSOM_R5_ACTUAL_HARDWARE_INFO_WORD_1="$(${pkgs.python3}/bin/python3 - ${rtlRoot}/MicroBlossomBus.v <<'PY'
+        export MICROBLOSSOM_R5_ACTUAL_HARDWARE_INFO_WORD_1="$(${pkgs.python3}/bin/python3 - \
+          ${rtlRoot}/MicroBlossomBus.v <<'PY'
         import re
         import sys
         from pathlib import Path
@@ -494,15 +505,16 @@ let
       checkPhaseCargoCommand = ''
         cargo test --profile release --locked --lib${featureArgs} -- --nocapture 2>&1 \
           | tee materializer-test.log
-        grep -F \
-          'MICROBLOSSOM_R5_MATERIALIZER_PASS graph=${definition.spec.id}-v1 cases=${toString expectedCases}' \
+        materializer_pass='MICROBLOSSOM_R5_MATERIALIZER_PASS graph=${definition.spec.id}-v1'
+        grep -F "$materializer_pass cases=${toString expectedCases}" \
           materializer-test.log >/dev/null
-        grep -F \
-          "MICROBLOSSOM_R5_HARDWARE_IDENTITY_PASS graph=${definition.spec.id}-v1 word_1=0x$MICROBLOSSOM_R5_ACTUAL_HARDWARE_INFO_WORD_1 layers=" \
+        identity_pass="MICROBLOSSOM_R5_HARDWARE_IDENTITY_PASS graph=${definition.spec.id}-v1"
+        identity_pass+=" word_1=0x$MICROBLOSSOM_R5_ACTUAL_HARDWARE_INFO_WORD_1 layers="
+        grep -F "$identity_pass" \
           materializer-test.log >/dev/null
         ${lib.optionalString definition.offloading ''
-          grep -E \
-            '^MICROBLOSSOM_R5_PREMATCH_MODEL_PASS graph=${definition.spec.id}-v1 .* equal_weight=0$' \
+          prematch_pass='^MICROBLOSSOM_R5_PREMATCH_MODEL_PASS graph=${definition.spec.id}-v1'
+          grep -E "$prematch_pass"' .* equal_weight=0$' \
             materializer-test.log >/dev/null
         ''}
       '';
@@ -513,7 +525,10 @@ let
         cp ${graphModule} "$out/microblossom_graph.rs"
       '';
       meta = {
-        description = "Native fixed-capacity correction materializer test for ${definition.spec.id}";
+        description = lib.concatStrings [
+          "Native fixed-capacity correction materializer test"
+          " for ${definition.spec.id}"
+        ];
         license = lib.licenses.mit;
         platforms = systems;
       };
@@ -554,7 +569,10 @@ let
         cp target/release/libmicroblossom_r5_service.a "$out/lib/"
       '';
       meta = {
-        description = "Native production service plus software accelerator model for ${definition.spec.id}";
+        description = lib.concatStrings [
+          "Native production service plus software accelerator model"
+          " for ${definition.spec.id}"
+        ];
         license = lib.licenses.mit;
         platforms = systems;
       };
@@ -613,11 +631,15 @@ let
         test "$(jq -er '.graph.sha256' "$contract")" = ${definition.spec.graphSha256}
         test "$(jq -er '.graph.vertexCount' "$contract")" = ${toString definition.spec.vertexNum}
         test "$(jq -er '.graph.edgeCount' "$contract")" = ${toString definition.spec.edgeNum}
-        test "$(jq -er '.graph.virtualVertexCount' "$contract")" = ${toString definition.spec.virtualVertexNum}
-        test "$(jq -er '.protocol.request.packetBytes' "$contract")" = ${toString definition.requestPacketBytes}
-        test "$(jq -er '.protocol.response.packetBytes' "$contract")" = ${toString definition.responsePacketBytes}
+        test "$(jq -er '.graph.virtualVertexCount' "$contract")" = \
+          ${toString definition.spec.virtualVertexNum}
+        test "$(jq -er '.protocol.request.packetBytes' "$contract")" = \
+          ${toString definition.requestPacketBytes}
+        test "$(jq -er '.protocol.response.packetBytes' "$contract")" = \
+          ${toString definition.responsePacketBytes}
         test "$(jq -er '.protocol.request.beats' "$contract")" = ${toString definition.requestBeats}
-        test "$(jq -er '.protocol.response.beats' "$contract")" = ${toString definition.responseBeats}
+        test "$(jq -er '.protocol.response.beats' "$contract")" = \
+          ${toString definition.responseBeats}
         ${lib.optionalString definition.windowService ''
           python3 ${../src/qshell/tools/build_window_service_table.py} \
             --graph ${fixtureRoot}/graph.json \
@@ -835,6 +857,8 @@ let
         ''}
       '';
       firmwareAbi = "microblossom-${definition.abiId}-coprocessor-v1";
+      decodeFunction =
+        "microblossom_rust_service_decode" + lib.optionalString definition.windowService "_zeroed";
       firmwareBase = r5CoyoteNix.lib.mkCoyoteR5FirmwarePackage {
         inherit pkgs;
         tools = r5CoyoteTools;
@@ -844,9 +868,12 @@ let
         inherit firmwareAbi runtimeIdentity;
         extraMakeFlags = [
           "COYOTE_ROOT=./coyote"
-          "EXTRA_CFLAGS=${identityFlags}${
-            lib.optionalString (rustService != null) " -DMICROBLOSSOM_PRODUCTION_FIRMWARE=1"
-          }${lib.optionalString definition.windowService " -DMICROBLOSSOM_WINDOW_SERVICE=1"} ${r5ProviderFlags}"
+          (lib.concatStrings [
+            "EXTRA_CFLAGS=${identityFlags}"
+            (lib.optionalString (rustService != null) " -DMICROBLOSSOM_PRODUCTION_FIRMWARE=1")
+            (lib.optionalString definition.windowService " -DMICROBLOSSOM_WINDOW_SERVICE=1")
+            " ${r5ProviderFlags}"
+          ])
         ]
         ++ lib.optionals (rustService != null) [
           "RUST_SERVICE_ARCHIVE=rust-service/libmicroblossom_r5_service.a"
@@ -860,7 +887,7 @@ let
           postCheck = ''
             python3 check_r5_binary.py \
               --kind elf --input build/r5.elf \
-              --require-function microblossom_rust_service_decode${lib.optionalString definition.windowService "_zeroed"} \
+              --require-function ${decodeFunction} \
               --require-object microblossom_rust_service_contract \
               --output r5-binary-policy.json
             grep -F 'rust-service/libmicroblossom_r5_service.a' build/r5.map >/dev/null
@@ -1004,6 +1031,8 @@ let
       spec = definition.spec;
       timing = graphTiming spec;
       entry = graphMatrix.${spec.id};
+      rtlGraph = "${entry.fixture}/share/microblossom/fixtures/${spec.id}-v1/graph.json";
+      rtlGenerated = "${entry.rtl}/share/microblossom/rtl/${spec.id}-v1/MicroBlossomBus.v";
       config = pkgs.writeText "${definition.outputPrefix}-rtl-simulation-config" ''
         with_waveform = false
         dump_debugger_files = false
@@ -1038,9 +1067,9 @@ let
         export MICROBLOSSOM_SCALA_JAR=${microblossomScala}/share/java/microblossom.jar
         export MICROBLOSSOM_JAVA_HEAP="''${MICROBLOSSOM_JAVA_HEAP:-16G}"
         export NO_WAVEFORM=1 NO_DEBUGGER_FILES=1
-        export MICROBLOSSOM_RTL_GRAPH=${entry.fixture}/share/microblossom/fixtures/${spec.id}-v1/graph.json
+        export MICROBLOSSOM_RTL_GRAPH=${rtlGraph}
         export MICROBLOSSOM_RTL_CONFIG=${config}
-        export MICROBLOSSOM_RTL_GENERATED=${entry.rtl}/share/microblossom/rtl/${spec.id}-v1/MicroBlossomBus.v
+        export MICROBLOSSOM_RTL_GENERATED=${rtlGenerated}
         export MICROBLOSSOM_WINDOW_PEER_RTL=1
         exec ${windowServicePeers.${name}}/bin/microblossom-window-peer "$@"
       '';
@@ -1050,6 +1079,13 @@ let
   d15MapProbe = r5FirmwareEntries."circuit-level-d15-map-probe";
 
   d15R5LinkMapExperiment =
+    let
+      mapOnlyCflags = lib.concatStringsSep " " [
+        d15MapProbe.identityFlags
+        "-DMICROBLOSSOM_PRODUCTION_FIRMWARE=1"
+        "-DMICROBLOSSOM_R5_LINK_MAP_ONLY=1"
+      ];
+    in
     pkgs.runCommand "microblossom-circuit-level-d15-r5-link-map-experiment"
       {
         nativeBuildInputs = [
@@ -1071,7 +1107,7 @@ let
           COYOTE_ROOT=./coyote \
           RUST_SERVICE_ARCHIVE=rust-service/libmicroblossom_r5_service.a \
           LINKER_SCRIPT=linker.d15-map-only.ld \
-          EXTRA_CFLAGS="${d15MapProbe.identityFlags} -DMICROBLOSSOM_PRODUCTION_FIRMWARE=1 -DMICROBLOSSOM_R5_LINK_MAP_ONLY=1" \
+          EXTRA_CFLAGS="${mapOnlyCflags}" \
           EXTRA_LDFLAGS=-Wl,--noinhibit-exec \
           > "$out/analysis/link.log" 2>&1
         link_status=$?
@@ -1086,7 +1122,8 @@ let
           armr5-none-eabi-size -A build/r5.elf > "$out/analysis/size.txt"
           armr5-none-eabi-nm -n build/r5.elf > "$out/analysis/symbols.txt"
         fi
-        if grep -Eiq "overflowed by|will not fit in region|outside region|not within region" "$out/analysis/link.log"; then
+        if grep -Eiq "overflowed by|will not fit in region|outside region|not within region" \
+          "$out/analysis/link.log"; then
           outcome=expected-linker-memory-overflow-map-only-invalid-elf
         elif [ "$link_status" -ne 0 ]; then
           echo "link failed for a reason other than a memory-region overflow" >&2
@@ -1107,7 +1144,8 @@ let
         atcm_end_hex=$(awk '$3 == "__atcm_end" { print $1 }' "$out/analysis/symbols.txt")
         graph_ro_bytes=$(awk '$1 == ".graph_rodata" { print $2 }' "$out/analysis/size.txt")
         bss_bytes=$(awk '$1 == ".bss" { print $2 }' "$out/analysis/size.txt")
-        graph_start_hex=$(awk '$3 == "__graph_rodata_start" { print $1 }' "$out/analysis/symbols.txt")
+        graph_start_hex=$(awk '$3 == "__graph_rodata_start" { print $1 }' \
+          "$out/analysis/symbols.txt")
         graph_end_hex=$(awk '$3 == "__graph_rodata_end" { print $1 }' "$out/analysis/symbols.txt")
         bss_start_hex=$(awk '$3 == "__bss_start" { print $1 }' "$out/analysis/symbols.txt")
         bss_end_hex=$(awk '$3 == "__bss_end" { print $1 }' "$out/analysis/symbols.txt")
@@ -1123,10 +1161,16 @@ let
         ATCM end 0x$atcm_end_hex: $atcm_used B of 65536 B used; $((65536 - atcm_used)) B free.
         BTCM usable below reserved stack floor: 0x20000..0x2c800 = 51200 B.
         .fixture_status: 64 B at 0x20000.
-        .graph_rodata: $graph_ro_bytes B at 0x$graph_start_hex..0x$graph_end_hex; crosses stack floor by $((graph_end - 0x2c800)) B and BTCM region end 0x30000 by $((graph_end - 0x30000)) B.
-        .bss: $bss_bytes B; __bss_start=0x$bss_start_hex, __bss_end=0x$bss_end_hex ($((bss_end - 0x2c800)) B past stack floor).
-        Total BTCM sections status+graph_rodata+bss = $total_btcm B, exceeding stack-floor budget 51200 B by $((total_btcm - 51200)) B.
-        Linker reported BTCM overflow by $btcm_overflow B against full 64 KiB region and .graph_rodata outside BTCM. --noinhibit-exec preserves an invalid ELF/map solely for section inspection; never run/deploy it.
+        .graph_rodata: $graph_ro_bytes B at 0x$graph_start_hex..0x$graph_end_hex; \
+        crosses stack floor by $((graph_end - 0x2c800)) B \
+        and BTCM region end 0x30000 by $((graph_end - 0x30000)) B.
+        .bss: $bss_bytes B; __bss_start=0x$bss_start_hex, __bss_end=0x$bss_end_hex \
+        ($((bss_end - 0x2c800)) B past stack floor).
+        Total BTCM sections status+graph_rodata+bss = $total_btcm B, \
+        exceeding stack-floor budget 51200 B by $((total_btcm - 51200)) B.
+        Linker reported BTCM overflow by $btcm_overflow B against full 64 KiB region \
+        and .graph_rodata outside BTCM. --noinhibit-exec preserves an invalid ELF/map \
+        solely for section inspection; never run/deploy it.
         EOF
         (cd "$out" && find analysis -type f ! -name SHA256SUMS -print0 \
           | sort -z | xargs -0 sha256sum > analysis/SHA256SUMS)

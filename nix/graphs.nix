@@ -56,10 +56,8 @@ let
             if consumerCount <= distributedControlMaxFanout then
               0
             else
-              1
-              + depth (
-                builtins.div (consumerCount + distributedControlMaxFanout - 1) distributedControlMaxFanout
-              );
+              1 + depth (builtins.div (consumerCount + fanout - 1) fanout);
+          fanout = distributedControlMaxFanout;
         in
         depth distributedControlConsumerCount;
       broadcastDelay = 0;
@@ -80,7 +78,12 @@ let
         injectedRegisters
         maxGrowablePipelineLatency
         ;
-      readLatency = broadcastLatency + executeLatency + maxGrowablePipelineLatency + convergecastDelay;
+      readLatency = lib.foldl' builtins.add 0 [
+        broadcastLatency
+        executeLatency
+        maxGrowablePipelineLatency
+        convergecastDelay
+      ];
       initiationInterval = 1;
       executionCutPayload = lib.optionals isCircuitD9 [
         "state"
@@ -175,6 +178,11 @@ let
     spec: accelerator: fixture:
     let
       timing = graphTimingFor spec accelerator;
+      offloaderNum = toString accelerator.offloaderNum;
+      generatorJar = "${microblossomScala}/share/java/microblossom.jar";
+      variantExtension = lib.optionalString (accelerator.id != null) (
+        " + {acceleratorVariant: \"${accelerator.id}\"}"
+      );
     in
     pkgs.runCommand "microblossom-${graphVariantId spec accelerator}-rtl-v1"
       {
@@ -210,7 +218,7 @@ let
 
         test -s "$TMPDIR/generated/MicroBlossomBus.v"
         ${lib.optionalString accelerator.supportOffloading ''
-          test "$(jq -er '.offloading | length' "$fixture/graph.json")" = ${toString accelerator.offloaderNum}
+          test "$(jq -er '.offloading | length' "$fixture/graph.json")" = ${offloaderNum}
         ''}
         rtl="$out/share/microblossom/rtl/${spec.id}-v1"
         mkdir -p "$rtl"
@@ -221,7 +229,7 @@ let
           --arg fixtureId '${spec.id}-v1' \
           --arg graphSha256 ${spec.graphSha256} \
           --arg rtlSha256 "$(sha256sum "$rtl/MicroBlossomBus.v" | cut -d' ' -f1)" \
-          --arg generatorJarSha256 "$(sha256sum ${microblossomScala}/share/java/microblossom.jar | cut -d' ' -f1)" \
+          --arg generatorJarSha256 "$(sha256sum ${generatorJar} | cut -d' ' -f1)" \
           --argjson timing '${builtins.toJSON timing}' \
           '{
             schemaVersion: 1,
@@ -232,9 +240,7 @@ let
             rtlSha256: $rtlSha256,
             generatorJarSha256: $generatorJarSha256,
             timing: $timing
-          }${
-            lib.optionalString (accelerator.id != null) " + {acceleratorVariant: \"${accelerator.id}\"}"
-          }' > "$rtl/rtl-manifest.json"
+          }${variantExtension}' > "$rtl/rtl-manifest.json"
       '';
 
   mkGraphQshellCore = spec: mkGraphQshellCoreFor spec defaultGraphAccelerator;
@@ -243,6 +249,10 @@ let
     spec: accelerator: rtl:
     let
       timing = graphTimingFor spec accelerator;
+      schemaSha256 = ''"$(sha256sum "$core/microblossom_schema.svh" | cut -d' ' -f1)"'';
+      variantExtension = lib.optionalString (accelerator.id != null) (
+        " + {acceleratorVariant: \"${accelerator.id}\"}"
+      );
     in
     pkgs.runCommand "microblossom-${graphVariantId spec accelerator}-qshell-core-v1"
       {
@@ -283,7 +293,7 @@ let
           --arg graphSha256 ${spec.graphSha256} \
           --arg acceleratorRtlSha256 "$(sha256sum "$core/MicroBlossomBus.v" | cut -d' ' -f1)" \
           --arg qshellAbiSha256 "$(sha256sum "$core/qshell_abi_generated.svh" | cut -d' ' -f1)" \
-          --arg microblossomSchemaSha256 "$(sha256sum "$core/microblossom_schema.svh" | cut -d' ' -f1)" \
+          --arg microblossomSchemaSha256 ${schemaSha256} \
           --arg qshellRevision '${qshell.rev}' \
           --argjson acceleratorTiming '${builtins.toJSON timing}' \
           '{
@@ -314,9 +324,7 @@ let
             acceleratorRtlSha256: $acceleratorRtlSha256,
             qshellAbiSha256: $qshellAbiSha256,
             microblossomSchemaSha256: $microblossomSchemaSha256
-          }${
-            lib.optionalString (accelerator.id != null) " + {acceleratorVariant: \"${accelerator.id}\"}"
-          }' > "$core/core-manifest.json"
+          }${variantExtension}' > "$core/core-manifest.json"
       '';
 
   mkGraphQshellAppHwSource = spec: mkGraphQshellAppHwSourceFor spec defaultGraphAccelerator;
@@ -345,30 +353,66 @@ let
 
   mkGraphHostDrivenHwSource =
     spec: core:
-    pkgs.runCommand "microblossom-${spec.id}-coyote-hw-source-v1" { nativeBuildInputs = [ pkgs.jq ]; }
+    let
+      appSource = ../src/qshell/app/src/microblossom;
+      rtlSource = ../src/qshell/rtl;
+      coreDir = "${core}/share/microblossom/qshell-core/${spec.id}-v1";
+      abiHeader = "${qshellAbiSource}/src/abi/hdl/qshell_abi_generated.svh";
+      # The QShell application's CMake project, for V80 with memory.
+      cmakeEdits = lib.concatStringsSep "; " [
+        "s/set(EN_MEM 0)/set(EN_MEM 1)/"
+        (lib.concatStrings [
+          ''s/if(NOT FDEV_NAME STREQUAL "u280" AND NOT FDEV_NAME STREQUAL "v80")''
+          ''/if(NOT FDEV_NAME STREQUAL "v80")/''
+        ])
+        (lib.concatStrings [
+          "s/MicroBlossom QShell application supports only u280 or v80"
+          "/MicroBlossom host-driven source supports only v80/"
+        ])
+      ];
+      copyApp = name: ''cp ${appSource + "/${name}"} "$out/src/microblossom/${name}"'';
+      copyRtl = name: ''cp ${rtlSource + "/${name}"} "$out/src/microblossom/hdl/${name}"'';
+      manifestFields = lib.concatStringsSep ", " [
+        "schemaVersion"
+        "fixtureId"
+        "graphFamily"
+        "codeDistance"
+        "physicalErrorRate"
+        "maxHalfWeight"
+        "measurementRounds"
+        "graphSha256"
+        "acceleratorRtlSha256"
+        "acceleratorTiming"
+        "acceleratorClockDivideBy"
+      ];
+    in
+    pkgs.runCommand "microblossom-${spec.id}-coyote-hw-source-v1"
+      {
+        nativeBuildInputs = [ pkgs.jq ];
+      }
       ''
         mkdir -p "$out/src/microblossom/hdl"
         cp ${../src/qshell/app/CMakeLists.txt} "$out/CMakeLists.txt"
-        sed -i 's/set(EN_MEM 0)/set(EN_MEM 1)/; s/if(NOT FDEV_NAME STREQUAL "u280" AND NOT FDEV_NAME STREQUAL "v80")/if(NOT FDEV_NAME STREQUAL "v80")/; s/MicroBlossom QShell application supports only u280 or v80/MicroBlossom host-driven source supports only v80/' "$out/CMakeLists.txt"
+        sed -i '${cmakeEdits}' "$out/CMakeLists.txt"
         mkdir -p "$out/src/microblossom/hdl"
-        cp ${../src/qshell/app/src/microblossom/init_ip.tcl} "$out/src/microblossom/init_ip.tcl"
-        cp ${../src/qshell/app/src/microblossom/microblossom_qshell_timing.xdc} "$out/src/microblossom/microblossom_qshell_timing.xdc"
-        cp ${../src/qshell/app/src/microblossom/vfpga_top.svh} "$out/src/microblossom/vfpga_top.svh"
+        ${copyApp "init_ip.tcl"}
+        ${copyApp "microblossom_qshell_timing.xdc"}
+        ${copyApp "vfpga_top.svh"}
         chmod -R u+w "$out/src/microblossom"
         ${pkgs.python3}/bin/python ${../src/qshell/render_host_wrapper.py} \
           "$out/src/microblossom/vfpga_top.svh" \
-          ${core}/share/microblossom/qshell-core/${spec.id}-v1/core-manifest.json \
+          ${coreDir}/core-manifest.json \
           ${spec.graphSha256} "$out/src/microblossom/vfpga_top.svh"
-        cp ${core}/share/microblossom/qshell-core/${spec.id}-v1/MicroBlossomBus.v "$out/src/microblossom/hdl/"
-        cp ${../src/qshell/rtl/microblossom_qshell_frontend.sv} "$out/src/microblossom/hdl/microblossom_qshell_frontend.sv"
-        cp ${../src/qshell/rtl/microblossom_qshell_core.sv} "$out/src/microblossom/hdl/microblossom_qshell_core.sv"
-        cp ${../src/qshell/rtl/microblossom_qshell_clock_div2.sv} "$out/src/microblossom/hdl/microblossom_qshell_clock_div2.sv"
-        cp ${../src/qshell/rtl/microblossom_qshell_envelope.sv} "$out/src/microblossom/hdl/microblossom_qshell_envelope.sv"
-        cp ${../src/qshell/rtl/microblossom_qshell_application.sv} "$out/src/microblossom/hdl/microblossom_qshell_application.sv"
-        cp ${../src/qshell/rtl/microblossom_schema.svh} "$out/src/microblossom/hdl/microblossom_schema.svh"
-        cp ${qshellAbiSource}/src/abi/hdl/qshell_abi_generated.svh "$out/src/microblossom/hdl/qshell_abi_generated.svh"
-        jq '{schemaVersion, fixtureId, graphFamily, codeDistance, physicalErrorRate, maxHalfWeight, measurementRounds, graphSha256, acceleratorRtlSha256, acceleratorTiming, acceleratorClockDivideBy}' \
-          ${core}/share/microblossom/qshell-core/${spec.id}-v1/core-manifest.json > "$out/core-manifest.json"
+        cp ${coreDir}/MicroBlossomBus.v "$out/src/microblossom/hdl/"
+        ${copyRtl "microblossom_qshell_frontend.sv"}
+        ${copyRtl "microblossom_qshell_core.sv"}
+        ${copyRtl "microblossom_qshell_clock_div2.sv"}
+        ${copyRtl "microblossom_qshell_envelope.sv"}
+        ${copyRtl "microblossom_qshell_application.sv"}
+        ${copyRtl "microblossom_schema.svh"}
+        cp ${abiHeader} "$out/src/microblossom/hdl/qshell_abi_generated.svh"
+        jq '{${manifestFields}}' \
+          ${coreDir}/core-manifest.json > "$out/core-manifest.json"
       '';
 
   mkGraphEntry =

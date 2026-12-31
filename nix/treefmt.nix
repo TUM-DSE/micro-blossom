@@ -31,18 +31,13 @@
   programs.shfmt.enable = true;
   # The check scripts; the package scripts belong to their package derivations.
   settings.formatter.shfmt.includes = lib.mkForce [ "nix/tests/*.sh" ];
-  # Nix lines stay within 100 characters in flake.nix and the checks. The
-  # package files keep longer lines inside their build scripts, where
-  # rewrapping would change the image derivations.
+  # Nix lines stay within 100 characters (nixfmt does not break every line).
   settings.formatter.nix-line-length = {
     command = pkgs.writeShellScriptBin "nix-line-length" ''
       exec ${pkgs.gawk}/bin/awk \
         'length > 100 { print FILENAME ":" FNR ": longer than 100"; bad = 1 } END { exit bad }' "$@"
     '';
-    includes = [
-      "flake.nix"
-      "nix/tests/**/*.nix"
-    ];
+    includes = [ "*.nix" ];
     priority = 1;
   };
 }

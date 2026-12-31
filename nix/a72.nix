@@ -75,7 +75,10 @@ let
         nativeBuildInputs = [ a72CrossPkgs.stdenv.cc ];
         CARGO_BUILD_TARGET = a72Target;
         CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER = "${a72CrossPkgs.stdenv.cc.targetPrefix}cc";
-        CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS = "-C target-feature=+crt-static -L native=${a72CrossPkgs.glibc.static}/lib";
+        CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS = lib.concatStringsSep " " [
+          "-C target-feature=+crt-static"
+          "-L native=${a72CrossPkgs.glibc.static}/lib"
+        ];
         HOST_CC = "cc";
         MICROBLOSSOM_SKIP_CBINDGEN = "1";
         # `contract` runs the embedded accelerator test main for the
@@ -85,7 +88,10 @@ let
         EDGE_0_VIRTUAL = "2";
         EDGE_0_WEIGHT = "2";
         meta = {
-          description = "MicroBlossom primal decoder for Linux on the Versal Cortex-A72 (32-bit MMIO)";
+          description = lib.concatStrings [
+            "MicroBlossom primal decoder for Linux"
+            " on the Versal Cortex-A72 (32-bit MMIO)"
+          ];
           license = lib.licenses.mit;
           platforms = systems;
           mainProgram = "microblossom-a72";
@@ -99,10 +105,19 @@ let
     // {
       pname = "microblossom-a72-sim-tools";
       cargoArtifacts = hostCargoArtifacts;
-      cargoExtraArgs = "--locked --bin microblossom_a72_mmio_bridge --bin microblossom_a72_reference --bin microblossom_graph_from_initializer --bin microblossom_qshell_bench_decode";
+      cargoExtraArgs = lib.concatStringsSep " " [
+        "--locked"
+        "--bin microblossom_a72_mmio_bridge"
+        "--bin microblossom_a72_reference"
+        "--bin microblossom_graph_from_initializer"
+        "--bin microblossom_qshell_bench_decode"
+      ];
       doCheck = false;
       meta = {
-        description = "32-bit MMIO simulation bridge and MWPM reference checker for the A72 decoder";
+        description = lib.concatStrings [
+          "32-bit MMIO simulation bridge and MWPM reference checker"
+          " for the A72 decoder"
+        ];
         license = lib.licenses.mit;
         platforms = systems;
       };
@@ -118,7 +133,10 @@ let
   # 0x8000 by the vFPGA bridge.
   a72Accelerator = rec {
     graphId = "code-capacity-planar-d5";
-    graph = "${graphMatrix.${graphId}.fixture}/share/microblossom/fixtures/${graphId}-v1/graph.json";
+    graph = lib.concatStrings [
+      "${graphMatrix.${graphId}.fixture}"
+      "/share/microblossom/fixtures/${graphId}-v1/graph.json"
+    ];
     busType = "AxiLite4Bus32";
     clockDivideBy = 2;
     broadcastDelay = 0;
@@ -174,10 +192,30 @@ let
             [ ];
       };
       decoder = mkMicroblossomA72 { inherit (a72Accelerator) supportOffloading; };
+      pipelineLatency = toString a72Accelerator.maxGrowablePipelineLatency;
+      layerFusionFlag = lib.optionalString (a72Accelerator.supportLayerFusion or false
+      ) "--support-layer-fusion";
+      manifestExtension = lib.concatStrings [
+        "$config + {topModule: \"MicroBlossomBus\","
+        " graphSha256: $graphSha256, rtlSha256: $rtlSha256}"
+      ];
+      clockDivider = ../src/qshell/rtl/microblossom_qshell_clock_div2.sv;
+      modelTime = a72Accelerator.modelTime;
+      d3ContractGraph = lib.concatStrings [
+        "${d3Fixture}/share/microblossom/fixtures"
+        "/code-capacity-repetition-d3-v1/graph.json"
+      ];
       simEnv =
         a72Accelerator.simEnv
         // (
-          if a72Accelerator.supportOffloading then { SUPPORT_OFFLOADING = "1"; } else { NO_OFFLOADING = "1"; }
+          if a72Accelerator.supportOffloading then
+            {
+              SUPPORT_OFFLOADING = "1";
+            }
+          else
+            {
+              NO_OFFLOADING = "1";
+            }
         )
         // lib.optionalAttrs (a72Accelerator.injectRegisters != [ ]) {
           INJECT_REGISTERS = lib.concatStringsSep "," a72Accelerator.injectRegisters;
@@ -204,7 +242,7 @@ let
               --base-address 0 \
               --broadcast-delay ${toString a72Accelerator.broadcastDelay} \
               --convergecast-delay ${toString a72Accelerator.convergecastDelay} \
-              --max-growable-pipeline-latency ${toString a72Accelerator.maxGrowablePipelineLatency} \
+              --max-growable-pipeline-latency ${pipelineLatency} \
               --context-depth ${toString a72Accelerator.contextDepth} \
               --conflict-channels ${toString a72Accelerator.conflictChannels} \
               --clock-divide-by ${toString a72Accelerator.clockDivideBy} \
@@ -214,7 +252,7 @@ let
                   a72Accelerator.injectRegisters != [ ]
                 ) "--inject-registers ${lib.escapeShellArgs a72Accelerator.injectRegisters}"
               } \
-              ${lib.optionalString (a72Accelerator.supportLayerFusion or false) "--support-layer-fusion"} \
+              ${layerFusionFlag} \
               ${lib.optionalString (a72Accelerator.supportLoadStallEmulator or false
               ) "--support-load-stall-emulator"}
             test -s "$TMPDIR/generated/MicroBlossomBus.v"
@@ -237,7 +275,7 @@ let
                   )
                 )
               }' \
-              '$config + {topModule: "MicroBlossomBus", graphSha256: $graphSha256, rtlSha256: $rtlSha256}' \
+              '${manifestExtension}' \
               > "$out/accelerator-manifest.json"
           '';
 
@@ -247,7 +285,7 @@ let
         cp -R ${../src/a72/coyote}/. "$out"
         chmod -R u+w "$out"
         cp ${microblossomA72AcceleratorRtl}/MicroBlossomBus.v "$out/hdl/"
-        cp ${../src/qshell/rtl/microblossom_qshell_clock_div2.sv} "$out/hdl/microblossom_qshell_clock_div2.sv"
+        cp ${clockDivider} "$out/hdl/microblossom_qshell_clock_div2.sv"
         cp ${microblossomA72AcceleratorRtl}/accelerator-manifest.json "$out/"
       '';
 
@@ -272,7 +310,7 @@ let
           export MICROBLOSSOM_SCALA_JAR=${microblossomScala}/share/java/microblossom.jar
           export MICROBLOSSOM_A72_BIN="''${MICROBLOSSOM_A72_BIN:-${decoder}/bin/microblossom-a72}"
           export MICROBLOSSOM_A72_RUNNER="''${MICROBLOSSOM_A72_RUNNER-qemu-aarch64}"
-          export MICROBLOSSOM_A72_CONTRACT_GRAPH=${d3Fixture}/share/microblossom/fixtures/code-capacity-repetition-d3-v1/graph.json
+          export MICROBLOSSOM_A72_CONTRACT_GRAPH=${d3ContractGraph}
           export MICROBLOSSOM_A72_DECODE_GRAPH=${a72Accelerator.graph}
           export MICROBLOSSOM_A72_WINDOW=${a72Accelerator.window}
           export MICROBLOSSOM_A72_WINDOW_BYTES=${a72Accelerator.windowBytes}
@@ -281,7 +319,7 @@ let
           export MICROBLOSSOM_A72_APP_RTL=${microblossomA72AcceleratorRtl}/MicroBlossomBus.v
         ''
         + lib.optionalString (a72Accelerator ? modelTime) ''
-          export MICROBLOSSOM_A72_MODEL_TIME="''${MICROBLOSSOM_A72_MODEL_TIME-${a72Accelerator.modelTime}}"
+          export MICROBLOSSOM_A72_MODEL_TIME="''${MICROBLOSSOM_A72_MODEL_TIME-${modelTime}}"
         ''
         + "unset SUPPORT_OFFLOADING NO_OFFLOADING INJECT_REGISTERS\n"
         + lib.concatStrings (lib.mapAttrsToList (name: value: "export ${name}=${value}\n") simEnv)
@@ -338,7 +376,11 @@ let
   # An accelerator whose configuration can be overridden, e.g.
   # `.override { supportOffloading = false; }`.
   mkOverridableA72Accelerator =
-    prefix: config: lib.makeOverridable (overrides: mkA72Accelerator prefix (config // overrides)) { };
+    prefix: config:
+    let
+      make = overrides: mkA72Accelerator prefix (config // overrides);
+    in
+    lib.makeOverridable make { };
   # The accelerator "microblossom-a72-<name>" of `config`.
   variant = name: mkOverridableA72Accelerator "microblossom-a72-${name}";
 
@@ -421,13 +463,17 @@ let
       };
     };
 
-  a72LatticeSurgeryLayerFusionRegisteredBroadcast = variant "lattice-surgery-layer-fusion-registered-broadcast" (
-    withRegisteredBroadcast (withLayerFusion a72LatticeSurgeryConfig)
-  );
+  a72LatticeSurgeryLayerFusionRegisteredBroadcast =
+    let
+      config = withRegisteredBroadcast (withLayerFusion a72LatticeSurgeryConfig);
+    in
+    variant "lattice-surgery-layer-fusion-registered-broadcast" config;
 
-  a72CircuitD3LayerFusionRegisteredBroadcast = variant "circuit-level-d3-layer-fusion-registered-broadcast" (
-    withRegisteredBroadcast (withLayerFusion a72CircuitD3Config)
-  );
+  a72CircuitD3LayerFusionRegisteredBroadcast =
+    let
+      config = withRegisteredBroadcast (withLayerFusion a72CircuitD3Config);
+    in
+    variant "circuit-level-d3-layer-fusion-registered-broadcast" config;
 
   # Two register stages inside the max-growable convergecast tree
   # (generator option --max-growable-pipeline-latency 2; one stage
@@ -445,18 +491,26 @@ let
       };
     };
 
-  a72LatticeSurgeryLayerFusionPipelinedMaxGrowable = variant "lattice-surgery-layer-fusion-pipelined-max-growable" (
-    withPipelinedMaxGrowable (withLayerFusion a72LatticeSurgeryConfig)
-  );
+  a72LatticeSurgeryLayerFusionPipelinedMaxGrowable =
+    let
+      config = withPipelinedMaxGrowable (withLayerFusion a72LatticeSurgeryConfig);
+    in
+    variant "lattice-surgery-layer-fusion-pipelined-max-growable" config;
 
-  a72CircuitD3LayerFusionPipelinedMaxGrowable = variant "circuit-level-d3-layer-fusion-pipelined-max-growable" (
-    withPipelinedMaxGrowable (withLayerFusion a72CircuitD3Config)
-  );
+  a72CircuitD3LayerFusionPipelinedMaxGrowable =
+    let
+      config = withPipelinedMaxGrowable (withLayerFusion a72CircuitD3Config);
+    in
+    variant "circuit-level-d3-layer-fusion-pipelined-max-growable" config;
 
   # both registers of the instruction loop
-  a72LatticeSurgeryLayerFusionPipelinedLoop = variant "lattice-surgery-layer-fusion-pipelined-loop" (
-    withRegisteredBroadcast (withPipelinedMaxGrowable (withLayerFusion a72LatticeSurgeryConfig))
-  );
+  a72LatticeSurgeryLayerFusionPipelinedLoop =
+    let
+      config = withRegisteredBroadcast (
+        withPipelinedMaxGrowable (withLayerFusion a72LatticeSurgeryConfig)
+      );
+    in
+    variant "lattice-surgery-layer-fusion-pipelined-loop" config;
 
   a72CircuitD3LayerFusionPipelinedLoop = variant "circuit-level-d3-layer-fusion-pipelined-loop" (
     withRegisteredBroadcast (withPipelinedMaxGrowable (withLayerFusion a72CircuitD3Config))

@@ -65,7 +65,7 @@ let
     windowServicePeers
     windowServiceRtlPeers
     ;
-
+  d9CoprocessorApp = circuitD9QshellCoprocessorApp;
 in
 {
   default = microblossomHost;
@@ -182,7 +182,7 @@ in
     circuitD9QshellCoprocessorAppHwSource;
   microblossom-circuit-level-d13-coyote-hw-source =
     graphMatrix."circuit-level-d13".hostDrivenHwSource;
-  microblossom-circuit-level-d9-qshell-v80-coprocessor-app-nonstrict = circuitD9QshellCoprocessorApp;
+  microblossom-circuit-level-d9-qshell-v80-coprocessor-app-nonstrict = d9CoprocessorApp;
   microblossom-circuit-level-d9-qshell-v80-coprocessor-app-nonstrict-routed =
     circuitD9QshellCoprocessorApp.coyoteTwoStage.stages.routed;
   microblossom-circuit-level-d9-qshell-v80-coprocessor-app-project =
