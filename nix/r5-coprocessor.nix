@@ -12,7 +12,6 @@ let
     acceptedR5CoyoteTools
     acceptedR5Doctor
     acceptedR5DoctorRevision
-    acceptedR5QshellRevision
     acceptedR5Shell
     acceptedR5ShellCompatibilityId
     acceptedR5ShellDrvPath
@@ -160,7 +159,6 @@ let
       acceleratorDivideBy = 2;
     };
     shell = {
-      qshellRevision = acceptedR5QshellRevision;
       coyoteRevision = acceptedR5CoyoteRevision;
       coyoteNixRevision = acceptedR5CoyoteNixRevision;
       doctorRevision = acceptedR5DoctorRevision;
