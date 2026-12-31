@@ -12,7 +12,7 @@
       url = "github:numtide/treefmt-nix";
       inputs.nixpkgs.follows = "nixpkgs";
     };
-    qshell.url = "git+ssh://git@github.com/TUM-DSE/QShell.git?ref=fix/r5-rf-shell-c2h-length-mty&rev=3f63bd1895e5a2ac441f0a9debc63e1a37a93552";
+    qshell.url = "github:TUM-DSE/QShell/e1ea73f9ef82864c23dac2a088dbf1746ab67efc";
     # Examples (lib.mkExample with the 333 MHz timing verdict). Separate from
     # `qshell`, so the images keep their derivations when it changes.
     qshell-tests.url = "github:TUM-DSE/QShell/9c8fdb22c0a7b7ac7ffc7c8d47b0ac263c00d288";
