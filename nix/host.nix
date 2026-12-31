@@ -9,7 +9,6 @@ let
     nixpkgs
     pkgs
     r5CraneLib
-    self
     systems
     ;
 
@@ -88,9 +87,20 @@ let
     outputHash = "sha256-34duI1MezoN3VCZfnRGm9M9K18qJ5VgwZjkgwuFvzKw=";
   };
 
+  # Versions come from the build files, not the commit: the generated RTL and
+  # every image keep their derivations across commits that do not change
+  # their sources.
+  scalaVersion =
+    let
+      versionLine = "(.*\n)?ThisBuild / version := \"([^\"]+)\"\n.*";
+    in
+    builtins.elemAt (builtins.match versionLine (builtins.readFile ../build.sbt)) 1;
+
+  hostVersion = (lib.importTOML ../src/cpu/blossom/Cargo.toml).package.version;
+
   microblossomScala = pkgs.stdenvNoCC.mkDerivation {
     pname = "microblossom-scala";
-    version = "1.0-${self.shortRev or "dirty"}";
+    version = scalaVersion;
     src = scalaSource;
 
     nativeBuildInputs = [
@@ -188,7 +198,7 @@ let
 
   hostCommonArgs = {
     pname = "microblossom-host";
-    version = "0.0.0-${self.shortRev or "dirty"}";
+    version = hostVersion;
     src = rustSource;
     cargoLock = ../src/cpu/blossom/Cargo.lock;
     strictDeps = true;

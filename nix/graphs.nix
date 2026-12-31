@@ -12,7 +12,6 @@ let
     qshellAbiSpec
     qshellLib
     rustToolchain
-    self
     ;
 
   graphSpecs = import ./microblossom-graph-specs.nix;
@@ -144,7 +143,6 @@ let
           --argjson maxHalfWeight ${toString spec.maxHalfWeight} \
           --argjson measurementRounds '${builtins.toJSON spec.measurementRounds}' \
           --arg graphSha256 "$graph_sha256" \
-          --arg sourceRevision '${self.rev or "dirty"}' \
           --argjson vertexNum "$vertex_num" \
           --argjson edgeNum "$edge_num" \
           --argjson virtualVertexNum "$virtual_vertex_num" \
@@ -166,7 +164,6 @@ let
               virtualVertexNum: $virtualVertexNum
             },
             provenance: {
-              microblossomRevision: $sourceRevision,
               rustToolchain: "nightly-2023-11-16"
             }
           }' > "$fixture/manifest.json"
