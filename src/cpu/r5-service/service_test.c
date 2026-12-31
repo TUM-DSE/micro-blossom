@@ -944,7 +944,11 @@ static void test_decode_boundaries(void) {
     fill_edges(UINT16_MAX);
     edge_count = UINT16_MAX;
     /* a call inside the singleton decode (which offloading shortens) */
+#if defined(MICROBLOSSOM_RUST_DECODER_LINKED)
     fail_mmio_call = EXPECTED_OPERATIONS(10u, 8u);
+#else
+    fail_mmio_call = 10u;
+#endif
     next_mmio_result = CYT_PROVIDER_BUS_ERROR;
     assert(microblossom_service_decode(
                (cyt_provider *)1, packet, MICROBLOSSOM_REQUEST_PACKET_BYTES,
