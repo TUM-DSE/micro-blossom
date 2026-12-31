@@ -1504,6 +1504,19 @@ enum microblossom_service_step_result microblossom_service_step(
     }
 
     if (runtime->connection == MICROBLOSSOM_SERVICE_OPEN_UNBOUND) {
+        /* The provider accepts a generation acknowledge (cyt_provider_refresh_binding) while
+         * the host holds the binding quiesced, and that acknowledge withdraws the quiesce
+         * acknowledge: the endpoint is busy again and the host's unbind is refused as not
+         * idle. While the acknowledged binding stays selected and quiescing, only the
+         * status is watched; an unbind or a new binding ends the hold. */
+        if (runtime->quiesced_generation != 0u) {
+            result = cyt_provider_read_status(runtime->provider, &status);
+            if (result == CYT_PROVIDER_OK && status.selected && status.quiesce_requested &&
+                status.binding_generation == runtime->quiesced_generation) {
+                return MICROBLOSSOM_SERVICE_WAITING;
+            }
+            runtime->quiesced_generation = 0u;
+        }
         result = cyt_provider_refresh_binding(runtime->provider);
         if (result == CYT_PROVIDER_UNBOUND || result == CYT_PROVIDER_QUIESCING) {
             return MICROBLOSSOM_SERVICE_WAITING;
@@ -1544,6 +1557,7 @@ enum microblossom_service_step_result microblossom_service_step(
                 return MICROBLOSSOM_SERVICE_JOB_FAILED;
             }
             service_unbind(runtime);
+            runtime->quiesced_generation = status.binding_generation;
             return MICROBLOSSOM_SERVICE_CONNECTION_CHANGED;
         }
         runtime->connection = MICROBLOSSOM_SERVICE_BOUND;
@@ -1580,7 +1594,11 @@ enum microblossom_service_step_result microblossom_service_step(
             service_close(runtime);
             return MICROBLOSSOM_SERVICE_JOB_FAILED;
         }
-        service_unbind(runtime);
+        {
+            const uint32_t quiesced = runtime->binding_generation;
+            service_unbind(runtime);
+            runtime->quiesced_generation = quiesced;
+        }
         return MICROBLOSSOM_SERVICE_CONNECTION_CHANGED;
     }
 

@@ -1326,6 +1326,62 @@ static void test_runtime_publication_failures(void) {
     assert(mock.receive_calls == 0u && mock.quiesce_calls == 1u);
 }
 
+/* After a quiesce acknowledge the firmware must not acknowledge the binding generation
+ * again while the host holds it quiesced: the provider would withdraw the quiesce
+ * acknowledge, and the host's unbind would be refused as not idle. */
+static void test_runtime_quiesce_hold(void) {
+    struct microblossom_service_runtime runtime;
+    unsigned refresh_calls;
+
+    initialize_bound_runtime(&runtime);
+    mock.status.quiesce_requested = true;
+    assert(microblossom_service_step(&runtime, &test_firmware) ==
+           MICROBLOSSOM_SERVICE_CONNECTION_CHANGED);
+    assert(runtime.connection == MICROBLOSSOM_SERVICE_OPEN_UNBOUND);
+    assert(mock.quiesce_calls == 1u && mock.receive_calls == 0u);
+    refresh_calls = mock.refresh_calls;
+    for (unsigned step = 0u; step < 3u; ++step) {
+        assert(microblossom_service_step(&runtime, &test_firmware) ==
+               MICROBLOSSOM_SERVICE_WAITING);
+    }
+    assert(mock.refresh_calls == refresh_calls && mock.quiesce_calls == 1u);
+    assert(runtime.connection == MICROBLOSSOM_SERVICE_OPEN_UNBOUND);
+
+    /* the host unbinds: the next step refreshes and waits for a new binding */
+    mock.status.selected = false;
+    mock.status.quiesce_requested = false;
+    mock.refresh_result = CYT_PROVIDER_UNBOUND;
+    assert(microblossom_service_step(&runtime, &test_firmware) ==
+           MICROBLOSSOM_SERVICE_WAITING);
+    assert(mock.refresh_calls == refresh_calls + 1u);
+
+    /* a new binding is taken up as before */
+    mock.status.selected = true;
+    mock.status.binding_generation = 12u;
+    mock.refresh_result = CYT_PROVIDER_OK;
+    assert(microblossom_service_step(&runtime, &test_firmware) ==
+           MICROBLOSSOM_SERVICE_CONNECTION_CHANGED);
+    assert(runtime.connection == MICROBLOSSOM_SERVICE_BOUND);
+    assert(runtime.binding_generation == 12u && runtime.quiesced_generation == 0u);
+
+    /* the same hold after a quiesce seen while taking up a binding */
+    initialize_bound_runtime(&runtime);
+    mock.status.quiesce_requested = true;
+    assert(microblossom_service_step(&runtime, &test_firmware) ==
+           MICROBLOSSOM_SERVICE_CONNECTION_CHANGED);
+    mock.status.binding_generation = 13u;
+    mock.refresh_result = CYT_PROVIDER_OK;
+    refresh_calls = mock.refresh_calls;
+    assert(microblossom_service_step(&runtime, &test_firmware) ==
+           MICROBLOSSOM_SERVICE_CONNECTION_CHANGED);
+    assert(mock.refresh_calls == refresh_calls + 1u && mock.quiesce_calls == 2u);
+    assert(runtime.connection == MICROBLOSSOM_SERVICE_OPEN_UNBOUND &&
+           runtime.quiesced_generation == 13u);
+    assert(microblossom_service_step(&runtime, &test_firmware) ==
+           MICROBLOSSOM_SERVICE_WAITING);
+    assert(mock.refresh_calls == refresh_calls + 1u);
+}
+
 static void test_runtime_generation_recheck(void) {
     struct microblossom_service_runtime runtime;
 
@@ -1483,6 +1539,7 @@ int main(void) {
     test_runtime_receive_storage_boundary();
     test_runtime_lifecycle_transitions();
     test_runtime_publication_failures();
+    test_runtime_quiesce_hold();
     test_runtime_generation_recheck();
     test_runtime_production_and_error_responses();
 #if defined(MICROBLOSSOM_RUST_DECODER_LINKED)
