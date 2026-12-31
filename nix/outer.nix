@@ -40,8 +40,6 @@ let
 
   v80R5CoyoteNixRevision = qshell.inputs.coyote-nix.rev;
 
-  acceptedR5QshellRevision = qshell.rev;
-
   acceptedR5CoyoteRevision = qshell.inputs.coyote.rev;
 
   acceptedR5CoyoteNixRevision = qshell.inputs.coyote-nix.rev;
@@ -94,7 +92,6 @@ in
     v80R5QshellRevision
     v80R5CoyoteRevision
     v80R5CoyoteNixRevision
-    acceptedR5QshellRevision
     acceptedR5CoyoteRevision
     acceptedR5CoyoteNixRevision
     acceptedR5DoctorRevision

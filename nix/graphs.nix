@@ -7,7 +7,6 @@ let
     microblossomHost
     microblossomScala
     pkgs
-    qshell
     qshellAbiSource
     qshellAbiSpec
     qshellLib
@@ -291,7 +290,6 @@ let
           --arg acceleratorRtlSha256 "$(sha256sum "$core/MicroBlossomBus.v" | cut -d' ' -f1)" \
           --arg qshellAbiSha256 "$(sha256sum "$core/qshell_abi_generated.svh" | cut -d' ' -f1)" \
           --arg microblossomSchemaSha256 ${schemaSha256} \
-          --arg qshellRevision '${qshell.rev}' \
           --argjson acceleratorTiming '${builtins.toJSON timing}' \
           '{
             schemaVersion: 1,
@@ -316,7 +314,6 @@ let
             outerQshellEnvelope: "QShell ABI 2",
             outerQshellRequestBeats: 2,
             outerQshellResponseBeats: 2,
-            qshellRevision: $qshellRevision,
             graphSha256: $graphSha256,
             acceleratorRtlSha256: $acceleratorRtlSha256,
             qshellAbiSha256: $qshellAbiSha256,

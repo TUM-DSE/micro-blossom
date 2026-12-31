@@ -14,7 +14,6 @@ let
     microblossomHost
     microblossomScala
     pkgs
-    qshell
     qshellAbiSource
     qshellAbiSpec
     qshellLib
@@ -312,7 +311,6 @@ let
           --arg applicationSha256 "$(sha "$core/microblossom_qshell_application.sv")" \
           --arg qshellAbiSha256 "$(sha "$core/qshell_abi_generated.svh")" \
           --arg microblossomSchemaSha256 "$(sha "$core/microblossom_schema.svh")" \
-          --arg qshellRevision '${qshell.rev}' \
           '{
             schemaVersion: 1,
             fixtureId: "code-capacity-repetition-d3-v1",
@@ -336,7 +334,6 @@ let
             outerQshellEnvelope: "QShell ABI 2",
             outerQshellRequestBeats: 2,
             outerQshellResponseBeats: 2,
-            qshellRevision: $qshellRevision,
             graphSha256: $graphSha256,
             acceleratorRtlSha256: $acceleratorRtlSha256,
             frontendSha256: $frontendSha256,
