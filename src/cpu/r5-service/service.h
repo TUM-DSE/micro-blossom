@@ -35,6 +35,8 @@ struct microblossom_service_runtime {
     struct cyt_provider_identity identity;
     enum microblossom_service_connection_state connection;
     uint32_t binding_generation;
+    /* The binding whose quiesce the firmware acknowledged; 0 when none is held. */
+    uint32_t quiesced_generation;
 };
 
 void microblossom_service_runtime_init(

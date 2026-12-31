@@ -17,8 +17,22 @@ ifeq ($(RPU_DIRECT),1)
 RPU_DIRECT_CFLAGS := -DMICROBLOSSOM_RPU_DIRECT=1
 endif
 
+# C code generation. By default all C is Thumb-2 at -Os (the offloading images fill ATCM).
+# SERVICE_SPEED=1: the provider stays ARM at -O3 and the service code is Thumb-2 at -O3,
+# for images with the ATCM headroom.
+SERVICE_SPEED ?= 0
+ifeq ($(SERVICE_SPEED),1)
+C_LEVEL := -O3
+PROVIDER_CODE_FLAGS :=
+SERVICE_CODE_FLAGS := -mthumb -O3
+else
+C_LEVEL := -Os
+PROVIDER_CODE_FLAGS := -mthumb -Os
+SERVICE_CODE_FLAGS := -mthumb -Os
+endif
+
 ARCH_FLAGS := -mcpu=cortex-r5 -marm -mabi=aapcs -mfloat-abi=soft -mlittle-endian -mno-unaligned-access
-COMMON_FLAGS := $(ARCH_FLAGS) -O3 -g -ffreestanding -fno-builtin -fno-common \
+COMMON_FLAGS := $(ARCH_FLAGS) $(C_LEVEL) -g -ffreestanding -fno-builtin -fno-common \
 	-ffunction-sections -fdata-sections -fstack-usage -fno-stack-protector -fno-pic -fno-pie \
 	-fno-unwind-tables -fno-asynchronous-unwind-tables -Wa,--noexecstack \
 	-fdebug-prefix-map=$(CURDIR)=. -Wall -Wextra -Werror -I. -I$(PROVIDER_DIR)
@@ -31,16 +45,28 @@ LDFLAGS := $(ARCH_FLAGS) -nostdlib -nostartfiles -nodefaultlibs -static -no-pie 
 OBJECTS := $(BUILD_DIR)/provider.o $(BUILD_DIR)/provider_transport_r5.o \
 	$(BUILD_DIR)/service.o $(BUILD_DIR)/startup.o
 
+# PROVIDER_RESUME_EPOCH_SLVERR=1: the provider's recovery of reads failed closed across a
+# transport-epoch step (Coyote sw/firmware/coprocessor/README.md): the R5 transport reads
+# through cyt_provider_r5_load32 and the data abort vector enters cyt_provider_r5_data_abort.
+PROVIDER_RESUME_EPOCH_SLVERR ?= 0
+ifeq ($(PROVIDER_RESUME_EPOCH_SLVERR),1)
+CFLAGS += -DCYT_PROVIDER_R5_RESUME_EPOCH_SLVERR=1
+ASFLAGS += -DCYT_PROVIDER_R5_RESUME_EPOCH_SLVERR=1
+OBJECTS += $(BUILD_DIR)/provider_transport_r5_resume.o
+endif
+
 .PHONY: all clean
 all: $(BUILD_DIR)/r5.elf
 $(BUILD_DIR):
 	mkdir -p $@
 $(BUILD_DIR)/provider.o: $(PROVIDER_DIR)/provider.c | $(BUILD_DIR)
-	$(CC) $(CFLAGS) -c $< -o $@
+	$(CC) $(CFLAGS) $(PROVIDER_CODE_FLAGS) -c $< -o $@
 $(BUILD_DIR)/provider_transport_r5.o: $(PROVIDER_DIR)/provider_transport_r5.c | $(BUILD_DIR)
-	$(CC) $(CFLAGS) -c $< -o $@
+	$(CC) $(CFLAGS) $(PROVIDER_CODE_FLAGS) -c $< -o $@
 $(BUILD_DIR)/service.o: service.c service.h microblossom_graph_contract.h qshell_abi_generated.h $(RUST_SERVICE_HEADER) | $(BUILD_DIR)
-	$(CC) $(CFLAGS) -c $< -o $@
+	$(CC) $(CFLAGS) $(SERVICE_CODE_FLAGS) -c $< -o $@
+$(BUILD_DIR)/provider_transport_r5_resume.o: $(PROVIDER_DIR)/provider_transport_r5_resume.S | $(BUILD_DIR)
+	$(CC) $(ASFLAGS) -c $< -o $@
 $(BUILD_DIR)/startup.o: startup.S | $(BUILD_DIR)
 	$(CC) $(ASFLAGS) -c $< -o $@
 $(BUILD_DIR)/r5.elf: $(OBJECTS) $(RUST_SERVICE_INPUT) $(LINKER_SCRIPT)

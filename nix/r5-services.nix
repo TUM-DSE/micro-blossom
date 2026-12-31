@@ -119,7 +119,7 @@ let
         runnerBinary = "microblossom_circuit_d3_coprocessor";
         rustService = true;
         rpuDirect = true;
-        rustArchiveSha256 = "2e331d7aeacc21d0af22fff3a6bd05d07de8df46e35580f5651f4f1151bc74e5";
+        rustArchiveSha256 = "249b16c70d6216bbb5b78a0dbf83e3a28f83cf3129c44aa74adbb32238aaddda";
       })
       (mkR5ServiceDefinition {
         key = "circuit-level-d9";
@@ -128,7 +128,7 @@ let
         runnerBinary = "microblossom_circuit_d9_coprocessor";
         rustService = true;
         rpuDirect = true;
-        rustArchiveSha256 = "c131c8c73fa13069572ccd2be447d6d84e5a970e8d6d36da8fce2659446f90b9";
+        rustArchiveSha256 = "ebe6975f20b384ceb3c59140946ef41dfbb62403680b28e931e817358d5f462e";
       })
       (mkR5ServiceDefinition {
         key = "circuit-level-d3-offloading";
@@ -137,7 +137,7 @@ let
         outputPrefix = "microblossom-circuit-level-d3-offloading";
         runnerBinary = "microblossom_circuit_d3_offloading_coprocessor";
         rustService = true;
-        rustArchiveSha256 = "6344e70d8556a45ab74067ceb9d486529e6724708debe95c4cdd1068e432c72b";
+        rustArchiveSha256 = "cfc6f73b36c119a90f868a4921f0d754b76884413d4e9d4fbf81d9294326c591";
       })
       (mkR5ServiceDefinition {
         key = "circuit-level-d9-offloading";
@@ -146,7 +146,7 @@ let
         outputPrefix = "microblossom-circuit-level-d9-offloading";
         runnerBinary = "microblossom_circuit_d9_offloading_coprocessor";
         rustService = true;
-        rustArchiveSha256 = "143d276225682f45da04174c6fc4d05f376f55220dda0cb562f4911e6fc8133a";
+        rustArchiveSha256 = "ea0a20a83fc7ad1ee8690549b1516e7e7f9da8258b089e387999be9b8a9e9f35";
       })
       (mkR5ServiceDefinition {
         key = "stim-window-d5";
@@ -265,6 +265,7 @@ let
       MICROBLOSSOM_R5_CORRECTION_TABLE = r5CorrectionTableBlob name definition;
       RUSTFLAGS = lib.concatStringsSep " " [
         "-C target-cpu=cortex-r5"
+        "-C target-feature=+thumb-mode"
         "-C force-unwind-tables=no"
         "-C relocation-model=static"
         "-C code-model=small"
@@ -774,10 +775,21 @@ let
     "${r5ProviderRoot}/sw/firmware/coprocessor/provider_platform.h"
     "${r5ProviderRoot}/sw/firmware/coprocessor/provider_protocol.h"
     "${r5ProviderRoot}/sw/firmware/coprocessor/provider_transport_r5.c"
+  ]
+  ++ lib.optionals r5ProviderHasResume [
+    "${r5ProviderRoot}/sw/firmware/coprocessor/provider_transport_r5_resume.S"
+    "${r5ProviderRoot}/sw/firmware/coprocessor/provider_transport_r5_resume.h"
   ];
 
   # Provider firmware source for the R5 service firmware.
   r5ProviderRoot = coyote;
+
+  # The provider's recovery of reads failed closed across a transport-epoch step (a host
+  # bind), where the provider source has it: the firmware is built with
+  # PROVIDER_RESUME_EPOCH_SLVERR=1 (src/cpu/r5-service/Makefile).
+  r5ProviderHasResume = builtins.pathExists (
+    r5ProviderRoot + "/sw/firmware/coprocessor/provider_transport_r5_resume.S"
+  );
 
   # Packets move by the provider's PL mover; no transport flags.
   r5ProviderFlags = "";
@@ -878,7 +890,10 @@ let
         ++ lib.optionals (rustService != null) [
           "RUST_SERVICE_ARCHIVE=rust-service/libmicroblossom_r5_service.a"
         ]
-        ++ lib.optional definition.rpuDirect "RPU_DIRECT=1";
+        ++ lib.optional definition.rpuDirect "RPU_DIRECT=1"
+        ++ lib.optional r5ProviderHasResume "PROVIDER_RESUME_EPOCH_SLVERR=1"
+        # The offloading images need the smaller C code to fit ATCM.
+        ++ lib.optional (!definition.offloading) "SERVICE_SPEED=1";
         # The Arm R5 toolchain wrappers run inside the site's Xilinx shell.
         extraAttrs = {
           FPGA_NIX_XILINX_SHELL = "${doctor.xilinxShell}/bin/xilinx-shell";
