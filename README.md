@@ -63,111 +63,29 @@ For people concerned about why we evaluate the average latency rather than worst
     - resource_estimate: post-implementation resource usage
 
 
-## Reproducible Nix baseline
+## Building with Nix
 
-The first QShell migration stage provides a pinned, board-independent Nix baseline before adding U280 and V80 application packages. Current outputs are:
-
-- `microblossom-host`: native Rust primal decoder and deterministic graph tool, built with nightly `2023-11-16`;
-- `microblossom-scala`: offline-built Scala/SpinalHDL generator JAR;
-- `microblossom-qshell-protocol`: tested MBQ1 codec, QShell ABI-2 beat adapter, and process-backed Coyote beat link;
-- `microblossom-qshell-coyote-bridge`: packaged one-sided Coyote bridge for exact stream beat boundaries (`LOCAL_READ` host-to-FPGA, `LOCAL_WRITE` FPGA-to-host);
-- `microblossom-d3-qshell-coyote-run`: canonical native Rust d3 workload connected to the physical Coyote driver bridge;
-- `coyote-driver-{ultrascale_plus,versal}-<host>`: pinned Coyote kernel modules built for Doctor's declared host kernels;
-- `microblossom-d3-graph`: canonical code-capacity repetition d3 graph, configuration, and provenance manifest;
-- `microblossom-d3-rtl`: generated 64-bit AXI4 `MicroBlossomBus.v` and graph/generator/RTL hashes;
-- `microblossom-d3-qshell-core`: provenance-carrying ABI-2 envelope, MBQ1 frontend, generated d3 accelerator, and application clock composition;
-- `qshell-u280-shell-synth`: the exact pinned QShell U280 shell synthesis gate, without placement or routing;
-- `qshell-u280-shell`: the exact pinned full QShell U280 shell required before loading the application partial;
-- `microblossom-d3-qshell-{u280,v80}-app-synth`: application synthesis stages against the corresponding routed QShell shells;
-- `microblossom-d3-qshell-{u280,v80}-app`: complete separately routed host-driven application/partial-image packages for the canonical repetition-code fixture;
-- `microblossom-<graph>-d<distance>-qshell-{u280,v80}-app`: strict-timing host-driven QShell applications for every graph and distance enumerated by MicroBlossom's example generator. Supported matrices are `code-capacity-repetition` d3/d5, `code-capacity-planar` d3/d5/d7, `code-capacity-rotated` odd d3–d27, `phenomenological-rotated` odd d3–d17, and `circuit-level` odd d3–d17. Corresponding `-graph`, `-rtl`, `-qshell-core`, `-qshell-app-hw-source`, and `-app-synth` outputs are available. These are host-driven applications; the graph-specific V80 R5 service remains d3-only;
-- `microblossom-d3-v80-r5-app`: user-facing V80 service package containing the separately routed MicroBlossom vFPGA partial PDI, R5 service ELF, host runner/control tools, and exact QShell compatibility metadata; build `qshell#qshell-v80-r5-shell` once, then build this app without reimplementing QShell;
-- `microblossom-d3-v80-r5-app-{synth,routed}`: explicit application-only implementation stages for durable Nix GC roots;
-- `microblossom-d3-v80-r5-firmware`: TCM-bounded R5 service ELF with the canonical d3 primal service, selected-application MMIO access, and an immutable runtime identity;
-- `microblossom-d3-qshell-v80-coprocessor-app` and `microblossom-d3-v80-coprocessor-compatibility-bundle`: retained low-level implementation and compatibility packages consumed by the user-facing app output;
-- `microblossom-d3-qshell-{u280,v80}-sim`: packaged Coyote/QShell behavioral simulation runtimes;
-- `microblossom-d3-qshell-{u280,v80}-xdb-run`: canonical host workload runners for active xdb sessions;
-- `microblossom-d3-sim-runner`: native half of the packaged Rust/Scala/Verilator accelerator smoke;
-- `microblossom-d3-golden-decode`: a full d3 primal/AXI4-dual decode checked against the serial reference solver;
-- `microblossom-d3-qshell-golden-decode`: the same canonical decode through ordered protocol-v1 records and the native QShell MMIO transport;
-- `verilator-5_014`: the simulator version validated by the upstream MicroBlossom workflow.
+MicroBlossom runs as a QShell application. Build and check it through the flake:
 
 ```sh
-nix build .#microblossom-host
-nix build .#microblossom-scala
-nix build .#microblossom-qshell-protocol
-nix build .#checks.x86_64-linux.qshell-coyote-bridge
-nix run .#microblossom-d3-qshell-coyote-run -- --help
-nix build .#microblossom-d3-graph
-nix build .#microblossom-d3-rtl
-nix build .#checks.x86_64-linux.d3-behavior-smoke
-nix build .#checks.x86_64-linux.d3-golden-decode
-nix build .#checks.x86_64-linux.qshell-frontend
-nix build .#checks.x86_64-linux.qshell-clock
-nix build .#checks.x86_64-linux.qshell-envelope
-nix build .#checks.x86_64-linux.qshell-abi-generated
-nix build .#checks.x86_64-linux.qshell-core
-nix build .#checks.x86_64-linux.qshell-application
-nix build .#checks.x86_64-linux.d3-qshell-golden-decode
-nix build .#checks.x86_64-linux.qshell-u280-xdb-d3
-nix build .#qshell-u280-shell-synth
-nix build .#microblossom-d3-qshell-u280-app-synth
-nix build .#microblossom-d3-qshell-v80-app-synth
-nix build .#microblossom-circuit-level-d9-qshell-u280-app
-nix build .#microblossom-circuit-level-d9-qshell-v80-app
-nix flake check
-
-# Regenerate the checked Rust, C, and Python ABI bindings from the pinned QShell spec.
-nix run .#update-qshell-abi
-
-# Format migration-owned Nix and Rust sources through treefmt-nix.
-nix fmt -- flake.nix src/cpu/embedded/build.rs \
-  src/cpu/blossom/src/bin/generate_nix_d3_fixture.rs
+nix flake check                                          # tests and simulations, no board
+nix build .#microblossom-host                            # host decoder and graph tool
+nix build .#microblossom-circuit-level-d9-qshell-v80-app # d9 application, host-driven
+nix build .#microblossom-circuit-level-d9-v80-r5-app     # d9 application with the R5 service
 ```
 
-Before another long U280 route, build `qshell-u280-shell-synth` and inspect its resource and timing reports. The application synthesis output already depends on a routed shell, so it is not a shell-synthesis gate.
+The applications build against the QShell shell of the pinned QShell revision and build that shell too if it is not cached. The timing summary of a host-driven application is in `result/reports/config_0/shell_timing_summary_c0.rpt` (in `result/packages/vfpga/` for an R5 application) and the outcome in `metadata/validation.json` next to it. Timing misses are warnings: the build still produces the image and records the miss; routing and DRC errors fail the build.
 
-Before authorized U280 deployment on `rose`, materialize the pinned driver and exact full QShell shell:
+Examples are tested configurations. Each builds all its images and fails if an image misses timing on the 333 MHz static clock; `result/timing.json` holds the timing of every image:
 
 ```sh
-nix build .#coyote-driver-ultrascale_plus-rose
-nix build --out-link qshell-u280-shell .#qshell-u280-shell
+nix build .#examples.r5-coprocessor    # circuit-level d9 on the QShell V80 R5 shell
+nix build .#examples.a72-layer-fusion  # lattice surgery with layer fusion, controlled by the A72
 ```
 
-Full-device programming and application partial reconfiguration are deliberately separate. `deploy-hw` accepts only a full `.bit`/`.pdi`; it must never receive `vfpga_c0_0.bin`. Program the full shell and reinsert the driver, then load the MicroBlossom partial through Coyote:
+A hardware test runs an example's images on a board and compares the results with RTL simulation (`nix run .#hardwareTests.<name> -- --board v80`); see QShell's [hardware test documentation](https://github.com/TUM-DSE/QShell/blob/develop/docs/hardware-tests.md).
 
-```sh
-deploy-hw qshell-u280-shell/bitstreams/cyt_top.bit
-reconfigure-app --device 0 --vfpga 0 \
-  /path/to/microblossom-u280-app/bitstreams/config_0/vfpga_c0_0.bin
-```
-
-A failed `deploy-hw` attempt has already unloaded the driver if it reached step 1; deploying the full shell restores the programmed image and driver before `reconfigure-app`. Once vFPGA 0 is available (`/dev/coyote_ultrascale_plus_fpga_0_v0` with the isolated driver the flake builds, `/dev/coyote_fpga_0_v0` with the legacy `coyote_driver`; the host library picks whichever exists), run the physical host path with:
-
-```sh
-nix run .#microblossom-d3-qshell-coyote-run -- --vfpga 0 --timeout-ms 10000
-```
-
-The accepted result is exactly `MICROBLOSSOM_D3_QSHELL_COYOTE_PASS defects=[0] correction_edges=[2] total_weight=2 operations=14`. This command runs the native Rust primal solver locally, spawns the packaged C++ Coyote bridge, allocates driver-backed huge-page memory, and exchanges two-beat QShell ABI-2/MBQ1 records over Coyote's host streams. The complete path passed on the physical U280 in `rose`: `reconfigure-app` loaded the timing-clean application into vFPGA 0 and the native host runner returned the accepted 14-operation result. Twenty consecutive fresh host processes then completed the same result without reconfiguration, proving process-level cleanup and reuse. Multiple jobs over one persistent Coyote connection and induced fault recovery remain separate.
-
-The canonical fixture is declared in `nix/fixtures/code-capacity-repetition-d3.json`. Its graph hash and dimensions are checked during the build so generator/configuration changes cannot silently alter downstream hardware. The behavior smoke runs the embedded Rust hardware contract against a Scala-generated 64-bit AXI4 accelerator under Verilator 5.014 and preserves its instruction/readout log as the check output. The golden decode uses defect vertex `[0]`, produces correction edge `[2]` with weight `2`, verifies that correction's syndrome, and compares its weight with the serial MWPM reference. The board-independent QShell frontend check validates MBQ1 record framing, lifecycle, AXI translation, backpressure, reset, errors, and timeout quarantine. The clock check verifies the simulation model for an application-local Xilinx `BUFGCE_DIV/2` slow domain with asynchronous reset assertion and synchronized deassertion; the accepted U280 route closes setup, hold, and pulse-width timing. The envelope check consumes generated constants from pinned QShell ABI 2 and verifies two-beat request/response framing, metadata transformation, sequencing, backpressure, and malformed-record recovery. The core check exercises MBQ1 directly against the generated accelerator. The application check combines the envelope, clock, frontend, and accelerator and verifies hardware-info and completion transactions through the complete shell-facing hierarchy. The QShell golden check runs the same d3 primal result through the native `RecordLink` transport against the generated accelerator. The U280 xdb check launches the packaged resident-QShell/MicroBlossom Coyote simulation and runs all 14 operations through the process-backed ABI-2 transport. Its output retains the canonical PASS marker, simulation time, Coyote status, xdb provenance, and a debug bundle as normal Nix check artifacts.
-
-Rust derivations use the locked GitHub release of Crane to vendor dependencies and share one dependency-artifact build across the native host, simulator runner, and golden decode. Fenix still supplies the pinned nightly `2023-11-16` toolchain; Crane does not replace the toolchain pin. The standalone QShell protocol crate has a separate dependency artifact and package contract.
-
-The baseline accelerator does not require a RISC-V CPU. The optional VexRiscv-dependent Blinky demos remain in the repository but are excluded from the generator JAR and its dependency closure. The planned V80 CPU migration targets the card's hard Arm processing system.
-
-### Source checks and physical qualification
-
-Source checks must not build an FPGA merely to compare derivation paths. The R5
-application-source check verifies the generated files, immutable accelerator hashes,
-graph identity and parent-source provenance without realizing shell or routing outputs.
-Paths recorded in its source manifest are identifiers, not files read during generation;
-the actual application build still depends on its selected shell.
-
-Passing these checks is not physical or R5 runtime acceptance. In particular, a
-non-strict build or the legacy `physicalAcceptance` metadata label does not prove
-positive timing, clean routing/DRC, compatible partial reconfiguration or running firmware.
-The default checks still include explicitly named, potentially costly simulation tests.
+Other graphs and distances, the intermediate stages, the checks and the U280 deployment are described in [docs/nix-builds.md](docs/nix-builds.md).
 
 ## Usage
 
