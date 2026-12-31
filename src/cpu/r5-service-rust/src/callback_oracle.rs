@@ -210,7 +210,10 @@ impl SoftwareAccelerator {
         // The step budget is the register minus the growth accumulated since the last reset
         // or clear. A step never exceeds the largest edge weight, so the budget is capped at
         // CompactWeight::MAX without changing any step.
-        let budget = self.maximum_growth.checked_sub(self.accumulated_growth).ok_or(())?;
+        let budget = self
+            .maximum_growth
+            .checked_sub(self.accumulated_growth)
+            .ok_or(())?;
         let budget = CompactWeight::try_from(budget).unwrap_or(CompactWeight::MAX);
         let (obstacle, grown) = DualTrackedDriver::find_conflict(&mut self.driver, budget);
         if grown < 0 {
@@ -510,7 +513,10 @@ fn assert_semantic_correction(
 /// its first find's, and fail closed once it passes CompactWeight::MAX.
 #[test]
 fn stale_accumulated_growth_does_not_change_a_prepared_decode() {
-    let cases: Vec<_> = corpus().iter().filter(|case| !case.defects.is_empty()).collect();
+    let cases: Vec<_> = corpus()
+        .iter()
+        .filter(|case| !case.defects.is_empty())
+        .collect();
     let mut checked = 0usize;
     for case in &cases {
         // One lock over each preparation and its decode: tests share the decoder workspace.
@@ -541,8 +547,14 @@ fn stale_accumulated_growth_does_not_change_a_prepared_decode() {
 #[test]
 fn repeated_decodes_keep_their_results() {
     let mut accelerator = SoftwareAccelerator::new();
-    let cases: Vec<_> = corpus().iter().filter(|case| !case.defects.is_empty()).collect();
-    let first: Vec<_> = cases.iter().map(|case| decode(&mut accelerator, case.defects)).collect();
+    let cases: Vec<_> = corpus()
+        .iter()
+        .filter(|case| !case.defects.is_empty())
+        .collect();
+    let first: Vec<_> = cases
+        .iter()
+        .map(|case| decode(&mut accelerator, case.defects))
+        .collect();
     assert!(accelerator.total_growth > 0, "the corpus does not grow");
     let mut round = 1usize;
     // Until the lifetime growth is twice what a 16-bit accumulator kept across decodes
@@ -579,10 +591,10 @@ fn callback_accelerator_matches_solver_serial_corpus() {
         if !case.defects.is_empty() {
             // The clear (0x018) comes before the reset that prepares the accelerator, and
             // without offloading after every readout too.
-            let expected_aperture = BTreeSet::from([0x000, 0x008, 0x010, 0x018, 0x020, 0x028, 0x030]);
+            let expected_aperture =
+                BTreeSet::from([0x000, 0x008, 0x010, 0x018, 0x020, 0x028, 0x030]);
             assert_eq!(
-                accelerator.aperture,
-                expected_aperture,
+                accelerator.aperture, expected_aperture,
                 "{}: driver did not use the expected register aperture",
                 case.name
             );

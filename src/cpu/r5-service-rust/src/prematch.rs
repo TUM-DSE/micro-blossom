@@ -125,8 +125,7 @@ impl CompletionWorkspace {
                 let peer_index = peer as usize;
                 below = below.max(vertex.saturating_sub(peer_index));
                 above = above.max(peer_index.saturating_sub(vertex));
-                if graph::is_virtual(peer)
-                    && best.map_or(true, |(w, v, _)| (weight, peer) < (w, v))
+                if graph::is_virtual(peer) && best.map_or(true, |(w, v, _)| (weight, peer) < (w, v))
                 {
                     best = Some((weight, peer, edge_index));
                 }
@@ -165,8 +164,16 @@ impl CompletionWorkspace {
     fn uncovered_within_reach(&self, defects: &[u16], member: usize) -> bool {
         let vertex = defects[member];
         let (below, above) = self.reach[vertex as usize];
-        let low = if below == UNBOUNDED { 0 } else { vertex.saturating_sub(below as u16) };
-        let high = if above == UNBOUNDED { u16::MAX } else { vertex.saturating_add(above as u16) };
+        let low = if below == UNBOUNDED {
+            0
+        } else {
+            vertex.saturating_sub(below as u16)
+        };
+        let high = if above == UNBOUNDED {
+            u16::MAX
+        } else {
+            vertex.saturating_add(above as u16)
+        };
         let mut index = member;
         while index > 0 && defects[index - 1] >= low {
             index -= 1;

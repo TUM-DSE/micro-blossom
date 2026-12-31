@@ -100,7 +100,10 @@ impl SoftwareAccelerator {
         // The step budget is the register minus the growth accumulated since the last reset
         // or clear. A step never exceeds the largest edge weight, so the budget is capped at
         // CompactWeight::MAX without changing any step.
-        let budget = self.maximum_growth.checked_sub(self.accumulated_growth).ok_or(())?;
+        let budget = self
+            .maximum_growth
+            .checked_sub(self.accumulated_growth)
+            .ok_or(())?;
         let budget = CompactWeight::try_from(budget).unwrap_or(CompactWeight::MAX);
         let (obstacle, grown) = DualTrackedDriver::find_conflict(&mut self.driver, budget);
         if grown < 0 {

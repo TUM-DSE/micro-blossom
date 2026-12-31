@@ -1,7 +1,6 @@
 use crate::graph;
 use crate::materializer::{
-    materialize_validated_correction, MatchingEndpoint, MaterializationError,
-    MaterializerWorkspace,
+    materialize_validated_correction, MatchingEndpoint, MaterializationError, MaterializerWorkspace,
 };
 #[cfg(feature = "offloading")]
 use crate::prematch::{self, CompletionWorkspace};
@@ -692,7 +691,13 @@ pub fn decode(
         // Callbacks name no fixed accelerator: each decode through them prepares it.
         workspace.prepared = None;
     }
-    decode_with_workspace(workspace, aperture, defects_le, defect_count, correction_edges)
+    decode_with_workspace(
+        workspace,
+        aperture,
+        defects_le,
+        defect_count,
+        correction_edges,
+    )
 }
 
 /// Initializes the decoder workspace if no decode has done so yet, so that the first
@@ -789,8 +794,9 @@ fn decode_with_workspace(
     while index < defect_count {
         // The defects were checked above (each below VERTEX_COUNT), and a defect's node is its
         // index (below MAX_DEFECTS): neither is the index type's maximum.
-        let vertex =
-            unsafe { CompactVertexIndex::new_unchecked(workspace.defects[index] as CompactNodeNum) };
+        let vertex = unsafe {
+            CompactVertexIndex::new_unchecked(workspace.defects[index] as CompactNodeNum)
+        };
         let node = unsafe { CompactNodeIndex::new_unchecked(index as CompactNodeNum) };
         workspace.dual.add_defect(vertex, node);
         index += 1;
@@ -912,9 +918,7 @@ fn decode_with_workspace(
     };
 
     workspace.primal.reset();
-    if KEEP_ACCUMULATED_GROWTH
-        && workspace.dual.driver.driver.grown_read >= CLEAR_ACCUMULATED_AT
-    {
+    if KEEP_ACCUMULATED_GROWTH && workspace.dual.driver.driver.grown_read >= CLEAR_ACCUMULATED_AT {
         // The total this decode read last carries into the next one (a reset keeps it).
         workspace.dual.driver.driver.clear_accumulated_growth(false);
     }

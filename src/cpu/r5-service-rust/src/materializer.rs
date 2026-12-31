@@ -217,7 +217,8 @@ impl MaterializerWorkspace {
             // The peer table holds, for this arc of `current`, the other endpoint of its edge:
             // the generator writes it from the same graph, and checks that the edge is incident.
             let predecessor = correction_table::arc_peer(arc)
-                .ok_or(MaterializationError::GraphInvariant)? as usize;
+                .ok_or(MaterializationError::GraphInvariant)?
+                as usize;
             self.toggle_correction_edge(edge_index);
             current = predecessor;
             path_edges += 1;
@@ -323,7 +324,11 @@ fn validate_coverage(
                 seen |= bit;
             }
         }
-        let full = if count == 32 { u32::MAX } else { (1u32 << count) - 1 };
+        let full = if count == 32 {
+            u32::MAX
+        } else {
+            (1u32 << count) - 1
+        };
         if repeated != 0 || seen != full {
             return Err(MaterializationError::MatchingDoesNotCoverDefects);
         }
@@ -352,7 +357,11 @@ fn validate_coverage(
     let mut word = 0usize;
     while word * 32 < count {
         let remaining = count - word * 32;
-        let full = if remaining >= 32 { u32::MAX } else { (1u32 << remaining) - 1 };
+        let full = if remaining >= 32 {
+            u32::MAX
+        } else {
+            (1u32 << remaining) - 1
+        };
         unnamed |= seen[word] ^ full;
         word += 1;
     }

@@ -298,12 +298,7 @@ unsafe fn service_decode(
         ApertureSource::Callbacks(mmio) => decoder::Aperture::Callbacks(unsafe { mmio.read() }),
         ApertureSource::Window(base) => decoder::Aperture::Window(base),
     };
-    let outcome = decoder::decode(
-        aperture,
-        defects,
-        usize::from(defect_count),
-        corrections,
-    );
+    let outcome = decoder::decode(aperture, defects, usize::from(defect_count), corrections);
     if outcome.status == MICROBLOSSOM_DECODE_OK {
         if outcome.correction_count > graph::MAX_CORRECTION_EDGES {
             clear_edges(corrections);
