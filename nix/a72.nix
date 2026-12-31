@@ -448,6 +448,34 @@ let
     withLayerFusion a72CircuitD3Config
   );
 
+  # d=9 circuit-level memory (433 vertices, 1737 edges, 73 virtual; the R5
+  # co-processor's graph, here as a file so the image does not depend on the
+  # graph fixture's derivation) with offloading and layer fusion. Two
+  # register stages in the max-growable convergecast and registered
+  # execute/update keep the accelerator clock closed for 1737 edges.
+  # maxDefects is every real vertex (360).
+  a72CircuitD9LayerFusion =
+    let
+      config = withLayerFusion (
+        a72Accelerator
+        // {
+          graphId = "circuit-level-d9";
+          graph = ./fixtures/circuit-level-d9.json;
+          supportOffloading = true;
+          maxGrowablePipelineLatency = 2;
+          injectRegisters = [
+            "execute2"
+            "update"
+          ];
+          maxDefects = 360;
+          simEnv = a72Accelerator.simEnv // {
+            MAX_GROWABLE_PIPELINE_LATENCY = "2";
+          };
+        }
+      );
+    in
+    variant "circuit-level-d9-layer-fusion" config;
+
   # A register between the looper's instruction (the loop-back grow
   # computed from the convergecast maximum growth) and the dual
   # module's control fanout (generator option --broadcast-delay 1).
@@ -540,6 +568,7 @@ in
     a72LatticeSurgeryLayerFusion
     a72CircuitD3Config
     a72CircuitD3LayerFusion
+    a72CircuitD9LayerFusion
     withRegisteredBroadcast
     a72LatticeSurgeryLayerFusionRegisteredBroadcast
     a72CircuitD3LayerFusionRegisteredBroadcast

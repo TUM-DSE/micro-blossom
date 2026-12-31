@@ -21,6 +21,8 @@ let
   latticeSurgeryLayerFusionPipelinedLoop = layerFusion "-pipelined-loop";
   mkExample = qshell.lib.${system}.mkExample;
   a72LayerFusion = latticeSurgeryLayerFusion.coyoteApplicationDirectControl;
+  circuitD9LayerFusion = a72Accelerator "circuit-level-d9-layer-fusion";
+  a72D9 = circuitD9LayerFusion.coyoteApplicationDirectControl;
   r5D9 = self.packages.${system}.microblossom-circuit-level-d9-v80-r5-app;
 in
 {
@@ -34,6 +36,15 @@ in
       ];
       images.image = a72LayerFusion.hw;
       extras.boot-image = a72LayerFusion.bootImage;
+    };
+    a72-d9 = mkExample {
+      name = "a72-d9";
+      description = lib.concatStrings [
+        "Circuit-level d9 MicroBlossom with offloading and layer fusion,"
+        " controlled by the V80 A72 through the direct window"
+      ];
+      images.image = a72D9.hw;
+      extras.boot-image = a72D9.bootImage;
     };
     r5-coprocessor = mkExample {
       name = "r5-coprocessor";
@@ -53,6 +64,14 @@ in
     example = self.legacyPackages.${system}.examples.a72-layer-fusion;
     accelerator = latticeSurgeryLayerFusion;
     application = a72LayerFusion;
+    simTools = packages.microblossom-a72-sim-tools;
+  };
+  hardwareTests.a72-d9 = import ./a72-d9-hardware-test.nix {
+    inherit pkgs lib;
+    inherit (qshell.lib.${system}) mkHardwareTest;
+    example = self.legacyPackages.${system}.examples.a72-d9;
+    accelerator = circuitD9LayerFusion;
+    application = a72D9;
     simTools = packages.microblossom-a72-sim-tools;
   };
   microblossom-a72-accelerator = defaultAccelerator;

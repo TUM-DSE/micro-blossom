@@ -3,6 +3,7 @@ q:
 let
   inherit (q)
     a72CircuitD3LayerFusion
+    a72CircuitD9LayerFusion
     a72CircuitD3LayerFusionPipelinedLoop
     a72CircuitD3LayerFusionPipelinedMaxGrowable
     a72CircuitD3LayerFusionRegisteredBroadcast
@@ -114,6 +115,13 @@ in
   microblossom-a72-lattice-surgery-layer-fusion-sim-e2e = a72LatticeSurgeryLayerFusion.simE2e;
   microblossom-a72-circuit-level-d3-layer-fusion-accelerator-rtl = a72CircuitD3LayerFusion.rtl;
   microblossom-a72-circuit-level-d3-layer-fusion-sim-e2e = a72CircuitD3LayerFusion.simE2e;
+  microblossom-a72-circuit-level-d9-layer-fusion-accelerator-rtl = a72CircuitD9LayerFusion.rtl;
+  microblossom-a72-circuit-level-d9-layer-fusion-vfpga-source =
+    a72CircuitD9LayerFusion.vfpgaSource
+    // {
+      accelerator = a72CircuitD9LayerFusion;
+    };
+  microblossom-a72-circuit-level-d9-layer-fusion-sim-e2e = a72CircuitD9LayerFusion.simE2e;
   microblossom-a72-lattice-surgery-layer-fusion-registered-broadcast-accelerator-rtl =
     a72LatticeSurgeryLayerFusionRegisteredBroadcast.rtl;
   microblossom-a72-lattice-surgery-layer-fusion-registered-broadcast-vfpga-source =

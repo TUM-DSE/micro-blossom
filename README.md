@@ -81,6 +81,7 @@ Examples are tested configurations. Each builds all its images and fails if an i
 ```sh
 nix build .#examples.r5-coprocessor    # circuit-level d9 on the QShell V80 R5 shell
 nix build .#examples.a72-layer-fusion  # lattice surgery with layer fusion, controlled by the A72
+nix build .#examples.a72-d9            # circuit-level d9 with offloading and layer fusion, by the A72
 ```
 
 A hardware test runs an example's images on a board and compares the results with RTL simulation (`nix run .#hardwareTests.<name> -- --board v80`); see QShell's [hardware test documentation](https://github.com/TUM-DSE/QShell/blob/develop/docs/hardware-tests.md).
