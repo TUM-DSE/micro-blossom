@@ -15,7 +15,7 @@
     qshell.url = "git+ssh://git@github.com/TUM-DSE/QShell.git?ref=fix/r5-rf-shell-c2h-length-mty&rev=3f63bd1895e5a2ac441f0a9debc63e1a37a93552";
     # Examples (lib.mkExample with the 333 MHz timing verdict). Separate from
     # `qshell`, so the images keep their derivations when it changes.
-    qshell-tests.url = "github:TUM-DSE/QShell/1149d48679da54a2933abd90a88594b63ffedfcf";
+    qshell-tests.url = "github:TUM-DSE/QShell/d696e7fc480dfcd99bcb5eee37af5e8cb2e096da";
     qshell-r5-accepted.follows = "qshell";
     coyote.follows = "qshell/coyote";
     # Host software only: QShell's host library and CLI (qshell-host) are
