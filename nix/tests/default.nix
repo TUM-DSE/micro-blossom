@@ -930,6 +930,11 @@ in
         );
     in
     pkgs.writeText "microblossom-examples-evaluate" (
-      lib.concatStringsSep "\n" (lib.mapAttrsToList line self.legacyPackages.${system}.examples)
+      lib.concatStringsSep "\n" (
+        lib.mapAttrsToList line self.legacyPackages.${system}.examples
+        ++ lib.mapAttrsToList (name: test: "${name} ${drvPath test}") (
+          self.legacyPackages.${system}.hardwareTests
+        )
+      )
     );
 }

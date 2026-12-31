@@ -3,6 +3,7 @@ q:
 let
   inherit (q)
     lib
+    pkgs
     qshell
     self
     system
@@ -43,6 +44,16 @@ in
       };
       extras.package = r5D9;
     };
+  };
+  # Hardware tests on exactly the example images:
+  # nix run .#hardwareTests.<name> -- --board v80 --host rose
+  hardwareTests.a72-lattice-surgery = import ./a72-lattice-surgery-hardware-test.nix {
+    inherit pkgs lib;
+    inherit (qshell.lib.${system}) mkHardwareTest;
+    example = self.legacyPackages.${system}.examples.a72-layer-fusion;
+    accelerator = latticeSurgeryLayerFusion;
+    application = a72LayerFusion;
+    simTools = packages.microblossom-a72-sim-tools;
   };
   microblossom-a72-accelerator = defaultAccelerator;
   microblossom-a72-lattice-surgery = latticeSurgery;
