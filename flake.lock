@@ -997,11 +997,11 @@
         "xdb": "xdb"
       },
       "locked": {
-        "lastModified": 1798723237,
-        "narHash": "sha256-7hts1bWflRFrMHqtVGJKJz+vVEYthBGiEKsi7YFF9i4=",
+        "lastModified": 1798725471,
+        "narHash": "sha256-iMMrLrwH0adSXaKIIh6D1Hu6wozeAdUjtRSuau4B0KM=",
         "owner": "TUM-DSE",
         "repo": "QShell",
-        "rev": "10e2f29dcdf2a0505dfae3d705f1741c79d47704",
+        "rev": "4c3fc05b873869a12057e2fcc1c54a3a3922ea93",
         "type": "github"
       },
       "original": {
@@ -1290,17 +1290,17 @@
         ]
       },
       "locked": {
-        "lastModified": 1790701843,
-        "narHash": "sha256-CgKVCDkgqA8wI3OOXmVe6jo4v89GaMpFcNZ4IW7aIJw=",
+        "lastModified": 1798724119,
+        "narHash": "sha256-VquLcELrtzk0xPWP8wLaiiyfcMypB8MW6EITViYv6iA=",
         "owner": "taugoust",
         "repo": "xdb",
-        "rev": "92d0d404f91aace38dfe5ff3d13973a92f86dfbb",
+        "rev": "eae3e900f6bdc7ba6df96f3762e12809cdf98ae1",
         "type": "github"
       },
       "original": {
         "owner": "taugoust",
+        "ref": "master",
         "repo": "xdb",
-        "rev": "92d0d404f91aace38dfe5ff3d13973a92f86dfbb",
         "type": "github"
       }
     },
