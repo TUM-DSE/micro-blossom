@@ -339,6 +339,8 @@ let
   # `.override { supportOffloading = false; }`.
   mkOverridableA72Accelerator =
     prefix: config: lib.makeOverridable (overrides: mkA72Accelerator prefix (config // overrides)) { };
+  # The accelerator "microblossom-a72-<name>" of `config`.
+  variant = name: mkOverridableA72Accelerator "microblossom-a72-${name}";
 
   a72Default = mkOverridableA72Accelerator "microblossom-a72" a72Accelerator;
 
@@ -363,7 +365,7 @@ let
     maxDefects = 152;
   };
 
-  a72LatticeSurgery = mkOverridableA72Accelerator "microblossom-a72-lattice-surgery" a72LatticeSurgeryConfig;
+  a72LatticeSurgery = variant "lattice-surgery" a72LatticeSurgeryConfig;
 
   # MicroBlossom's layer fusion on an A72 accelerator: the vertices of
   # every measurement round stay virtual until the decoder loads the
@@ -386,7 +388,7 @@ let
       };
     };
 
-  a72LatticeSurgeryLayerFusion = mkOverridableA72Accelerator "microblossom-a72-lattice-surgery-layer-fusion" (
+  a72LatticeSurgeryLayerFusion = variant "lattice-surgery-layer-fusion" (
     withLayerFusion a72LatticeSurgeryConfig
   );
 
@@ -400,7 +402,7 @@ let
     maxDefects = 12;
   };
 
-  a72CircuitD3LayerFusion = mkOverridableA72Accelerator "microblossom-a72-circuit-level-d3-layer-fusion" (
+  a72CircuitD3LayerFusion = variant "circuit-level-d3-layer-fusion" (
     withLayerFusion a72CircuitD3Config
   );
 
@@ -419,11 +421,11 @@ let
       };
     };
 
-  a72LatticeSurgeryLayerFusionRegisteredBroadcast = mkOverridableA72Accelerator "microblossom-a72-lattice-surgery-layer-fusion-registered-broadcast" (
+  a72LatticeSurgeryLayerFusionRegisteredBroadcast = variant "lattice-surgery-layer-fusion-registered-broadcast" (
     withRegisteredBroadcast (withLayerFusion a72LatticeSurgeryConfig)
   );
 
-  a72CircuitD3LayerFusionRegisteredBroadcast = mkOverridableA72Accelerator "microblossom-a72-circuit-level-d3-layer-fusion-registered-broadcast" (
+  a72CircuitD3LayerFusionRegisteredBroadcast = variant "circuit-level-d3-layer-fusion-registered-broadcast" (
     withRegisteredBroadcast (withLayerFusion a72CircuitD3Config)
   );
 
@@ -443,20 +445,20 @@ let
       };
     };
 
-  a72LatticeSurgeryLayerFusionPipelinedMaxGrowable = mkOverridableA72Accelerator "microblossom-a72-lattice-surgery-layer-fusion-pipelined-max-growable" (
+  a72LatticeSurgeryLayerFusionPipelinedMaxGrowable = variant "lattice-surgery-layer-fusion-pipelined-max-growable" (
     withPipelinedMaxGrowable (withLayerFusion a72LatticeSurgeryConfig)
   );
 
-  a72CircuitD3LayerFusionPipelinedMaxGrowable = mkOverridableA72Accelerator "microblossom-a72-circuit-level-d3-layer-fusion-pipelined-max-growable" (
+  a72CircuitD3LayerFusionPipelinedMaxGrowable = variant "circuit-level-d3-layer-fusion-pipelined-max-growable" (
     withPipelinedMaxGrowable (withLayerFusion a72CircuitD3Config)
   );
 
   # both registers of the instruction loop
-  a72LatticeSurgeryLayerFusionPipelinedLoop = mkOverridableA72Accelerator "microblossom-a72-lattice-surgery-layer-fusion-pipelined-loop" (
+  a72LatticeSurgeryLayerFusionPipelinedLoop = variant "lattice-surgery-layer-fusion-pipelined-loop" (
     withRegisteredBroadcast (withPipelinedMaxGrowable (withLayerFusion a72LatticeSurgeryConfig))
   );
 
-  a72CircuitD3LayerFusionPipelinedLoop = mkOverridableA72Accelerator "microblossom-a72-circuit-level-d3-layer-fusion-pipelined-loop" (
+  a72CircuitD3LayerFusionPipelinedLoop = variant "circuit-level-d3-layer-fusion-pipelined-loop" (
     withRegisteredBroadcast (withPipelinedMaxGrowable (withLayerFusion a72CircuitD3Config))
   );
 in
