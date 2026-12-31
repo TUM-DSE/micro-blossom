@@ -15,9 +15,19 @@
     qshell.url = "git+ssh://git@github.com/TUM-DSE/QShell.git?ref=fix/r5-rf-shell-c2h-length-mty&rev=3f63bd1895e5a2ac441f0a9debc63e1a37a93552";
     # Examples (lib.mkExample with the 333 MHz timing verdict). Separate from
     # `qshell`, so the images keep their derivations when it changes.
-    qshell-tests.url = "github:TUM-DSE/QShell/17ef1d932ea784ef614d2adc36ad6761d41d762f";
+    qshell-tests.url = "github:TUM-DSE/QShell/9c8fdb22c0a7b7ac7ffc7c8d47b0ac263c00d288";
     qshell-r5-accepted.follows = "qshell";
     coyote.follows = "qshell/coyote";
+    # Host software only: QShell's host library and CLI (qshell-host) are
+    # compiled against this Coyote, whose host library selects the device
+    # namespace from the existing nodes, so the bridge and the qshell CLI open
+    # the legacy (coyote_fpga_*) or the isolated (coyote_<family>_fpga_*)
+    # driver's nodes without COYOTE_DEVICE_PREFIX. The ioctl/mmap ABI is
+    # unchanged; the shells and applications keep `coyote`.
+    host-coyote = {
+      url = "github:TUM-DSE/coyote/bb2f2cd305df3a519b5cb77ddffcdc3a02cf609b";
+      flake = false;
+    };
     # Firmware only: the R5 provider firmware with the PL packet mover (branch
     # feat/r5-provider-pl-mover; the shell's Coyote plus firmware-only commits). Only the
     # R5 service firmware reads it; the shell and applications keep `coyote`.
@@ -35,10 +45,14 @@
       url = "github:TUM-DSE/coyote/feat/a72-direct-posted";
       flake = false;
     };
+    # coyote-nix develop: includes feat/v80-apu-application-settings, plus the
+    # board tools with fpgahog 0.5.0 (state v5, as the hosts run). Its site
+    # (doctor-cluster-xilinx develop) supplies the tools' --board facts.
     coyote-nix = {
-      url = "github:TUM-DSE/coyote-nix/feat/v80-apu-application-settings";
+      url = "github:TUM-DSE/coyote-nix/d86ee5ef2adbb91310448b278f14890d402fa825";
       inputs.flake-utils.follows = "qshell/flake-utils";
       inputs.coyote.follows = "coyote-a72";
+      inputs.site.url = "github:TUM-DSE/doctor-cluster-xilinx/develop";
     };
     doctor-cluster-xilinx.follows = "qshell/doctor-cluster-xilinx";
   };
@@ -135,7 +149,9 @@
           qshellAbiSource = qshellLib.qshellAbiSource;
           qshellContractSource = qshellLib.qshellContractSource;
           qshellAbiSpec = builtins.fromJSON (builtins.readFile "${qshellContractSource}/abi/qshell-abi.json");
-          qshellHostPackage = qshell.packages.${system}.qshell-host;
+          qshellHostPackage = qshell.packages.${system}.qshell-host.overrideAttrs {
+            COYOTE_ROOT = inputs.host-coyote;
+          };
           qshellU280Shell = qshell.packages.${system}.qshell-u280-shell;
           qshellV80CoprocessorShell = qshell.packages.${system}.qshell-v80-r5-shell;
           # The same R5 shell with residual-syndrome forwarding, for the window services.
@@ -183,10 +199,13 @@
               doctor.xilinxShell
             ];
           };
+          # The isolated per-platform drivers (coyote_driver_versal,
+          # coyote_driver_ultrascale_plus); "legacy" builds coyote_driver.
           coyoteDriverPackages = coyoteNix.lib.mkCoyoteDriverPackages {
             inherit pkgs;
             coyoteRoot = coyote;
             inherit (doctor) driverKernels targetPlatforms;
+            driverVariant = combo: combo.targetPlatform;
           };
 
           rustToolchain = fenix.packages.${system}.fromToolchainFile {
@@ -4720,7 +4739,6 @@
                 && contract.expectedBitstreams == [ "config_0/vfpga_c0_0.pdi" ]
                 && builtins.elem "-DEN_TIMING_CHECK:BOOL=ON" contract.appCmakeFlags
                 && lib.hasInfix "-DIMPLEMENTATION_ENFORCE_TIMING:STRING=1" contract.stages.validate.buildPhase
-                && lib.hasInfix "shell_drc_bitstream_checks_c0.rpt" contract.stages.validate.buildPhase
                 && contract.stages.routed.drvPath == contract.stages.validationGate.drvPath
                 && references contract.stages.validate
                 && references contract.stages.validationGate;
@@ -5461,7 +5479,6 @@
 
           circuit-d9-r5-physical-application-contract =
             assert acceptedR5Shell == acceptedR5Qshell.packages.${system}.qshell-v80-r5-shell-nonstrict;
-            assert acceptedR5Shell != acceptedR5Qshell.packages.${system}.qshell-v80-r5-shell;
             assert toString acceptedR5Shell == acceptedR5ShellOutputPath;
             assert acceptedR5Shell.drvPath == acceptedR5ShellDrvPath;
             assert

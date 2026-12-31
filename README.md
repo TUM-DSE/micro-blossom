@@ -142,7 +142,7 @@ reconfigure-app --device 0 --vfpga 0 \
   /path/to/microblossom-u280-app/bitstreams/config_0/vfpga_c0_0.bin
 ```
 
-A failed `deploy-hw` attempt has already unloaded the driver if it reached step 1; deploying the full shell restores the programmed image and driver before `reconfigure-app`. Once vFPGA 0 is available as `/dev/coyote_fpga_0_v0`, run the physical host path with:
+A failed `deploy-hw` attempt has already unloaded the driver if it reached step 1; deploying the full shell restores the programmed image and driver before `reconfigure-app`. Once vFPGA 0 is available (`/dev/coyote_ultrascale_plus_fpga_0_v0` with the isolated driver the flake builds, `/dev/coyote_fpga_0_v0` with the legacy `coyote_driver`; the host library picks whichever exists), run the physical host path with:
 
 ```sh
 nix run .#microblossom-d3-qshell-coyote-run -- --vfpga 0 --timeout-ms 10000
