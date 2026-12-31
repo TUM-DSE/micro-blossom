@@ -114,12 +114,17 @@ let
         [ -z "$info" ] || [ "$info" = "$set_info" ]
         info=$set_info
         cases=$(sed -n 's/^A72_SUMMARY cases=\([0-9]*\) .*/\1/p' ${batch}/decode.a72.log)
-        if [ -e "$out/layers.txt" ]; then cmp ${batch}/layers.txt "$out/layers.txt"; else cp ${batch}/layers.txt "$out/"; fi
+        [ -e "$out/layers.txt" ] || cp ${batch}/layers.txt "$out/"
+        cmp ${batch}/layers.txt "$out/layers.txt"
         cmp ${fusion}/layers.txt "$out/layers.txt"
         ${lib.concatMapStrings (c: ''
-          printf '%s\n' "window path=${c.window} fallback=none" "mapping kind=${c.mapping} fallback=none" \
-            "hardware info=$info offloading=1" "mode ${c.mode}" \
-            "summary cases=$cases accelerator_errors=0 repeat_mismatches=0" > "$out/${set}/conditions-${c.name}"
+          printf '%s\n' \
+            "window path=${c.window} fallback=none" \
+            "mapping kind=${c.mapping} fallback=none" \
+            "hardware info=$info offloading=1" \
+            "mode ${c.mode}" \
+            "summary cases=$cases accelerator_errors=0 repeat_mismatches=0" \
+            > "$out/${set}/conditions-${c.name}"
         '') configs}
       ''
     ) setNames
