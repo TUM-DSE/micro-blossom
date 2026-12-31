@@ -171,8 +171,8 @@ let
           "-DMICROBLOSSOM_TEST_SMOKE_DECODER=1";
       singletonTrace =
         {
-          "true" = "operations=15 reads=8 writes=7";
-          "false" = "operations=20 reads=10 writes=10";
+          "true" = "operations=5 reads=4 writes=5";
+          "false" = "operations=10 reads=6 writes=8";
         }
         .${lib.boolToString service.offloading};
       graph = "graph=${service.graphId}-v1";
@@ -228,7 +228,7 @@ let
           grep -E '[[:space:]][Tt][[:space:]]+microblossom_rust_software_accelerator_create$' \
             linked-symbols.txt >/dev/null
           grep -F \
-            '${trace} case=empty operations=14 reads=8 writes=6 correction_edges=0 weight=0' \
+            '${trace} case=empty operations=0 reads=0 writes=0 correction_edges=0 weight=0' \
             service-test.log >/dev/null
           grep -F \
             '${trace} case=singleton-smoke ${singletonTrace} correction_edges=1 weight=12' \

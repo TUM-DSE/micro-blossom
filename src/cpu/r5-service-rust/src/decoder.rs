@@ -1,6 +1,6 @@
 use crate::graph;
 use crate::materializer::{
-    materialize_correction, MatchingEndpoint, MaterializationError, MaterializerWorkspace,
+    materialize_validated_correction, MatchingEndpoint, MaterializationError, MaterializerWorkspace,
 };
 #[cfg(feature = "offloading")]
 use crate::prematch::{self, CompletionWorkspace};
@@ -20,7 +20,7 @@ use micro_blossom_nostd::instruction::Instruction32;
 use micro_blossom_nostd::interface::{CompactObstacle, DualInterface, PrimalInterface};
 use micro_blossom_nostd::layer_fusion::LayerFusionData;
 use micro_blossom_nostd::primal_module_embedded::PrimalModuleEmbedded;
-use micro_blossom_nostd::primal_nodes::PrimalNodes;
+use micro_blossom_nostd::primal_nodes::{PrimalNode, PrimalNodes};
 use micro_blossom_nostd::util::{
     CompactGrowState, CompactMatchTarget, CompactNodeIndex, CompactNodeNum, CompactVertexIndex,
     CompactWeight,
@@ -42,10 +42,32 @@ const HARDWARE_FLAGS: u16 = (1 << 0)
     };
 const HARDWARE_NUM_LAYERS: u8 = graph::NUM_LAYERS;
 
+/// The accelerator's accumulated growth is kept across readouts (offloading accelerator), so
+/// a readout does not clear it. Without offloading, each readout clears it, as before.
+const KEEP_ACCUMULATED_GROWTH: bool = cfg!(feature = "offloading");
+
+/// A reset instruction does not clear the accumulated growth: the RTL clears it when the reset
+/// is issued, but the reset's response writes back the value it was issued with
+/// (`MicroBlossomBus.scala`, response state: `grown + tag.accumulatedGrown`). So with
+/// `KEEP_ACCUMULATED_GROWTH` the growth of every decode adds up across decodes, and only the
+/// clear register zeroes it. A readout reports the total, which the driver takes as this
+/// decode's growth: correct, as the budget the accelerator applies (maximum growth minus the
+/// total) is relative to the same total, but the total must stay within `CompactWeight::MAX`.
+/// So the accumulator is cleared before a decode's final reset once the total reaches this
+/// value, and before the reset that prepares the accelerator. The clear is not one of the
+/// decode's operations, like the preparation: the response does not depend on the history.
+const CLEAR_ACCUMULATED_AT: u16 = 0x1000;
+const _: () = assert!((CLEAR_ACCUMULATED_AT as i32) < (CompactWeight::MAX as i32) / 2);
+
+const MMIO_CLEAR_GROWN: u16 = 0x018;
 const MMIO_HARDWARE_INFO_0: u16 = 0x000;
 const MMIO_HARDWARE_INFO_1: u16 = 0x008;
 const MMIO_INSTRUCTION: u16 = 0x010;
-const MMIO_CLEAR_GROWN: u16 = 0x018;
+/// The accelerator's maximum growth while no tracked blossom limits the growth. A finite
+/// growth step never exceeds the largest edge weight (below 16 for every graph of this
+/// accelerator), so this budget never limits a step while the accumulated growth stays
+/// within `CompactWeight::MAX`.
+const UNBOUNDED_MAXIMUM_GROWTH: u16 = u16::MAX;
 const MMIO_MAXIMUM_GROWTH: u16 = 0x020;
 const MMIO_READOUT_LOW: u16 = 0x028;
 const MMIO_READOUT_HIGH: u16 = 0x030;
@@ -72,51 +94,132 @@ impl DriverFault {
 
 struct CallbackDriver {
     mmio: MicroblossomRustMmio,
+    /// Base address of a memory-mapped accelerator window, or 0 when the accelerator is
+    /// reached through the `mmio` callbacks.
+    window: usize,
     operations: u32,
+    /// Operations this decode may still start up to: `MAX_MMIO_OPERATIONS`, or 0 once a fault
+    /// is recorded, so one comparison refuses an access after a fault and at the capacity.
+    limit: u32,
     fault: Option<DriverFault>,
+    /// The maximum growth this decode last wrote, while the accelerator still holds it:
+    /// a find with the same limit does not write it again. Cleared by a reset or a fault.
+    maximum_growth: Option<u16>,
+    /// Growth accumulated by the accelerator since its last reset (its 16-bit accumulator,
+    /// unwrapped): a readout reports the accumulator, and the growth of one find is the change
+    /// since the previous readout.
+    grown_total: u32,
+    /// The accumulator as the last readout reported it.
+    grown_read: u16,
+}
+
+/// Accesses to a memory-mapped accelerator register window (device memory, one access per
+/// register operation, in program order). A load reads one 64-bit register (LDRD); the
+/// window does not serve longer load bursts.
+mod window {
+    /// One 64-bit load of an 8-byte aligned register.
+    #[inline(always)]
+    pub(super) unsafe fn read64(address: usize) -> u64 {
+        unsafe { core::ptr::read_volatile(address as *const u64) }
+    }
+
+    #[inline(always)]
+    pub(super) unsafe fn write32(address: usize, value: u32) {
+        unsafe { core::ptr::write_volatile(address as *mut u32, value) }
+    }
+
+    #[inline(always)]
+    pub(super) unsafe fn write16(address: usize, value: u16) {
+        unsafe { core::ptr::write_volatile(address as *mut u16, value) }
+    }
 }
 
 impl CallbackDriver {
     const fn new() -> Self {
         Self {
             mmio: MicroblossomRustMmio::empty(),
+            window: 0,
             operations: 0,
+            limit: MAX_MMIO_OPERATIONS,
             fault: None,
+            maximum_growth: None,
+            grown_total: 0,
+            grown_read: 0,
         }
     }
 
-    fn begin(&mut self, mmio: MicroblossomRustMmio) {
-        self.mmio = mmio;
+    fn begin(&mut self, aperture: Aperture) {
         self.operations = 0;
+        self.limit = MAX_MMIO_OPERATIONS;
         self.fault = None;
-        if self.mmio.context.is_null() || self.mmio.read64.is_none() || self.mmio.write64.is_none()
-        {
-            self.fail(DriverFault::Accelerator);
+        self.maximum_growth = None;
+        self.grown_total = 0;
+        self.grown_read = 0;
+        match aperture {
+            Aperture::Callbacks(mmio) => {
+                self.mmio = mmio;
+                self.window = 0;
+                if self.mmio.context.is_null()
+                    || self.mmio.read64.is_none()
+                    || self.mmio.write64.is_none()
+                {
+                    self.fail(DriverFault::Accelerator);
+                }
+            }
+            Aperture::Window(base) => {
+                self.mmio = MicroblossomRustMmio::empty();
+                self.window = base;
+                if base == 0 || base % 8 != 0 {
+                    self.fail(DriverFault::Accelerator);
+                }
+            }
         }
     }
 
     fn fail(&mut self, fault: DriverFault) {
+        self.maximum_growth = None;
+        self.limit = 0;
         if self.fault.is_none() {
             self.fault = Some(fault);
         }
     }
 
+    #[inline(always)]
     fn account_operation(&mut self) -> bool {
-        if self.fault.is_some() {
-            return false;
-        }
-        if self.operations >= MAX_MMIO_OPERATIONS {
-            self.fail(DriverFault::OperationCapacity);
+        // `limit` is 0 after a fault, so a fault refuses the access here too.
+        if self.operations >= self.limit {
+            self.refuse_operation();
             return false;
         }
         self.operations += 1;
         true
     }
 
+    /// An access past the limit: after a fault, nothing to record; otherwise the decode has
+    /// used every operation it may.
+    #[cold]
+    #[inline(never)]
+    fn refuse_operation(&mut self) {
+        if self.fault.is_none() {
+            self.fail(DriverFault::OperationCapacity);
+        }
+    }
+
     fn read64(&mut self, offset: u16) -> Option<u64> {
         if !self.account_operation() {
             return None;
         }
+        if self.window != 0 {
+            return Some(unsafe { window::read64(self.window + offset as usize) });
+        }
+        self.read64_callback(offset)
+    }
+
+    /// The callback path of `read64`, out of line: the window path stays short where it is
+    /// inlined.
+    #[cold]
+    #[inline(never)]
+    fn read64_callback(&mut self, offset: u16) -> Option<u64> {
         let Some(callback) = self.mmio.read64 else {
             self.fail(DriverFault::Accelerator);
             return None;
@@ -135,6 +238,27 @@ impl CallbackDriver {
         if !self.account_operation() {
             return false;
         }
+        if self.window != 0 {
+            // Each accelerator write is one store. Instruction words are below 2^32 and the
+            // growth fields are 16 bits; the high word is never written.
+            let address = self.window + offset as usize;
+            if strobe == 0xff && value >> 32 == 0 {
+                unsafe { window::write32(address, value as u32) };
+            } else if strobe == 0x03 && value <= u16::MAX as u64 {
+                unsafe { window::write16(address, value as u16) };
+            } else {
+                self.fail(DriverFault::Accelerator);
+                return false;
+            }
+            return true;
+        }
+        self.write64_callback(offset, value, strobe)
+    }
+
+    /// The callback path of `write64`, out of line (see `read64_callback`).
+    #[cold]
+    #[inline(never)]
+    fn write64_callback(&mut self, offset: u16, value: u64, strobe: u8) -> bool {
         let Some(callback) = self.mmio.write64 else {
             self.fail(DriverFault::Accelerator);
             return false;
@@ -146,6 +270,38 @@ impl CallbackDriver {
         } else {
             true
         }
+    }
+
+    /// Zeroes the accelerator's accumulated growth: one store of the clear register, issued
+    /// before a reset, so the reset is issued with, and its response writes
+    /// back, the cleared value. `counted`: an operation like the others (the preparation,
+    /// whose operations a failed preparation reports); otherwise not one of the decode's
+    /// operations.
+    fn clear_accumulated_growth(&mut self, counted: bool) {
+        if counted {
+            if self.write64(MMIO_CLEAR_GROWN, 0, 0x03) {
+                self.grown_total = 0;
+                self.grown_read = 0;
+            }
+            return;
+        }
+        if self.fault.is_some() {
+            return;
+        }
+        if self.window != 0 {
+            unsafe { window::write16(self.window + MMIO_CLEAR_GROWN as usize, 0) };
+        } else {
+            let Some(callback) = self.mmio.write64 else {
+                self.fail(DriverFault::Accelerator);
+                return;
+            };
+            if unsafe { callback(self.mmio.context, MMIO_CLEAR_GROWN, 0, 0x03) } != 0 {
+                self.fail(DriverFault::Accelerator);
+                return;
+            }
+        }
+        self.grown_total = 0;
+        self.grown_read = 0;
     }
 
     fn verify_hardware(&mut self, expected_weight_bits: u8) -> bool {
@@ -186,10 +342,25 @@ impl CallbackDriver {
         let Some(high) = self.read64(MMIO_READOUT_HIGH) else {
             return (CompactObstacle::None, 0);
         };
-        if !self.write64(MMIO_CLEAR_GROWN, 0, 0x03) {
-            return (CompactObstacle::None, 0);
-        }
-
+        let grown = if KEEP_ACCUMULATED_GROWTH {
+            // The accumulator is not cleared by a readout: this find's growth is its change since
+            // the previous readout. Its unwrapped total stays within CompactWeight::MAX, so the
+            // budget of every find stays above the largest edge weight.
+            let accumulated = (high >> 48) as u16;
+            let grown = accumulated.wrapping_sub(self.grown_read);
+            self.grown_read = accumulated;
+            self.grown_total += u32::from(grown);
+            if self.grown_total > CompactWeight::MAX as u32 {
+                self.fail(DriverFault::Accelerator);
+                return (CompactObstacle::None, 0);
+            }
+            grown
+        } else {
+            if !self.write64(MMIO_CLEAR_GROWN, 0, 0x03) {
+                return (CompactObstacle::None, 0);
+            }
+            (high >> 48) as u16
+        };
         let node_1 = low as u16;
         let node_2 = (low >> 16) as u16;
         let touch_1 = (low >> 32) as u16;
@@ -198,8 +369,6 @@ impl CallbackDriver {
         let vertex_2 = (high >> 16) as u16;
         let conflict_valid = (high >> 32) as u8;
         let max_growable = (high >> 40) as u8;
-        let grown = (high >> 48) as u16;
-
         if conflict_valid > 1 || grown > CompactWeight::MAX as u16 {
             self.fail(DriverFault::Accelerator);
             return (CompactObstacle::None, 0);
@@ -283,10 +452,13 @@ impl CallbackDriver {
 }
 
 impl DualStacklessDriver for CallbackDriver {
+    /// Resets the accelerator. The reset also drops a pending readout, and the readout
+    /// after a reset carries nothing the decoder uses, so none is read.
     fn reset(&mut self) {
-        if self.write64(MMIO_INSTRUCTION, Instruction32::reset().0 as u64, 0xff) {
-            let _ = self.read_obstacle();
-        }
+        self.maximum_growth = None;
+        let _ = self.write64(MMIO_INSTRUCTION, Instruction32::reset().0 as u64, 0xff);
+        self.grown_total = 0;
+        self.grown_read = 0;
     }
 
     fn set_speed(&mut self, _is_blossom: bool, node: CompactNodeIndex, speed: CompactGrowState) {
@@ -324,8 +496,20 @@ impl DualTrackedDriver for CallbackDriver {
             self.fail(DriverFault::Accelerator);
             return (CompactObstacle::None, 0);
         }
-        if !self.write64(MMIO_MAXIMUM_GROWTH, maximum_growth as u16 as u64, 0x03) {
-            return (CompactObstacle::None, 0);
+        // The accelerator subtracts the accumulated growth from the register for each find, so
+        // the register holds the limit plus the growth already accumulated.
+        let register = if !KEEP_ACCUMULATED_GROWTH {
+            maximum_growth as u16
+        } else if maximum_growth == CompactWeight::MAX {
+            UNBOUNDED_MAXIMUM_GROWTH
+        } else {
+            (maximum_growth as u32 + self.grown_total) as u16
+        };
+        if self.maximum_growth != Some(register) {
+            if !self.write64(MMIO_MAXIMUM_GROWTH, register as u64, 0x03) {
+                return (CompactObstacle::None, 0);
+            }
+            self.maximum_growth = Some(register);
         }
         self.read_obstacle()
     }
@@ -341,6 +525,18 @@ fn compact_vertex(value: u16) -> Option<CompactVertexIndex> {
     } else {
         CompactVertexIndex::new(value as CompactNodeNum).option()
     }
+}
+
+/// Sets up the defect nodes of this decode in one pass. The primal module otherwise sets a defect
+/// node up the first time an obstacle refers to it (`check_node_index`), to the same fresh state.
+/// The perfect-matching readout skips a node that is not matched, and a fresh node is not matched,
+/// so a defect that no obstacle refers to gives the same matching either way.
+fn prepare_defect_nodes(primal: &mut Primal, defect_count: usize) {
+    let nodes = &mut primal.nodes;
+    for slot in &mut nodes.buffer[..defect_count] {
+        *slot = Some(PrimalNode::new());
+    }
+    nodes.count_defects = defect_count;
 }
 
 fn expected_weight_bits() -> u8 {
@@ -359,10 +555,14 @@ struct ServiceWorkspace {
     materializer: MaterializerWorkspace,
     defects: [u16; graph::MAX_DEFECTS],
     matching: [MatchingEndpoint; graph::MAX_DEFECTS],
-    #[cfg(feature = "offloading")]
-    completion: CompletionWorkspace,
     /// The accelerator's weight width for this graph, fixed for the image: computed once at init.
     expected_weight_bits: u8,
+    /// The accelerator (aperture key) that was verified and left reset, if any. A decode
+    /// prepares (verifies and resets) an accelerator only when it is not this one; those
+    /// operations are not counted in the decode's operations.
+    prepared: Option<usize>,
+    #[cfg(feature = "offloading")]
+    completion: CompletionWorkspace,
 }
 
 pub(crate) const SERVICE_WORKSPACE_BYTES: usize = mem::size_of::<ServiceWorkspace>();
@@ -399,7 +599,7 @@ impl ServiceWorkspace {
             ));
             ptr::write_bytes(ptr::addr_of_mut!((*destination).defects), 0, 1);
             #[cfg(feature = "offloading")]
-            ptr::addr_of_mut!((*destination).completion).write(CompletionWorkspace::new());
+            CompletionWorkspace::initialize_in_place(ptr::addr_of_mut!((*destination).completion));
 
             let matching = ptr::addr_of_mut!((*destination).matching).cast::<MatchingEndpoint>();
             let mut index = 0;
@@ -408,6 +608,7 @@ impl ServiceWorkspace {
                 index += 1;
             }
             ptr::addr_of_mut!((*destination).expected_weight_bits).write(expected_weight_bits());
+            ptr::addr_of_mut!((*destination).prepared).write(None);
         }
     }
 }
@@ -419,83 +620,6 @@ unsafe impl Sync for WorkspaceCell {}
 static WORKSPACE: WorkspaceCell = WorkspaceCell(UnsafeCell::new(MaybeUninit::uninit()));
 static WORKSPACE_INITIALIZED: AtomicBool = AtomicBool::new(false);
 static WORKSPACE_BUSY: AtomicBool = AtomicBool::new(false);
-
-const DECODE_TIMING_MAGIC: u32 = 0x4454_494d;
-const DECODE_TIMING_PHASES: usize = 3;
-
-/// Per-phase cycle counts of the Rust decode, for a debugger: solve (accelerator
-/// operations and the primal loop), materialize (correction paths) and total. The
-/// record is zero-initialised and filled on the first successful decode. Only
-/// decodes that reach the end of materialization update it.
-#[repr(C)]
-pub struct DecodeTiming {
-    pub magic: u32,
-    pub phases: u32,
-    pub decodes: u32,
-    pub last: [u32; DECODE_TIMING_PHASES],
-    pub maximum: [u32; DECODE_TIMING_PHASES],
-    pub sum: [u64; DECODE_TIMING_PHASES],
-}
-
-pub struct DecodeTimingCell(UnsafeCell<DecodeTiming>);
-
-// Written only while `WORKSPACE_BUSY` is held by `decode`.
-unsafe impl Sync for DecodeTimingCell {}
-
-#[no_mangle]
-pub static MICROBLOSSOM_RUST_DECODE_TIMING: DecodeTimingCell =
-    DecodeTimingCell(UnsafeCell::new(DecodeTiming {
-        magic: 0,
-        phases: 0,
-        decodes: 0,
-        last: [0; DECODE_TIMING_PHASES],
-        maximum: [0; DECODE_TIMING_PHASES],
-        sum: [0; DECODE_TIMING_PHASES],
-    }));
-
-/// Reads the Cortex-R5 PMU cycle counter. Zero on other targets.
-#[cfg(all(target_arch = "arm", not(test)))]
-fn cycle_count() -> u32 {
-    let value: u32;
-    unsafe {
-        core::arch::asm!(
-            "mrc p15, 0, {0}, c9, c13, 0",
-            out(reg) value,
-            options(nomem, nostack, preserves_flags)
-        );
-    }
-    value
-}
-
-#[cfg(not(all(target_arch = "arm", not(test))))]
-fn cycle_count() -> u32 {
-    0
-}
-
-/// Records the solve, materialize and total cycle counts from `marks`, which holds
-/// the counter at the start, after solving, after materialization and at the end.
-fn record_decode_timing(marks: [u32; 4]) {
-    let phase_cycles = [
-        marks[1].wrapping_sub(marks[0]),
-        marks[2].wrapping_sub(marks[1]),
-        marks[3].wrapping_sub(marks[0]),
-    ];
-    unsafe {
-        let timing = &mut *MICROBLOSSOM_RUST_DECODE_TIMING.0.get();
-        if timing.magic != DECODE_TIMING_MAGIC {
-            timing.magic = DECODE_TIMING_MAGIC;
-            timing.phases = DECODE_TIMING_PHASES as u32;
-        }
-        timing.decodes = timing.decodes.wrapping_add(1);
-        for (phase, &cycles) in phase_cycles.iter().enumerate() {
-            timing.last[phase] = cycles;
-            if cycles > timing.maximum[phase] {
-                timing.maximum[phase] = cycles;
-            }
-            timing.sum[phase] = timing.sum[phase].wrapping_add(u64::from(cycles));
-        }
-    }
-}
 
 struct WorkspaceGuard;
 
@@ -520,8 +644,38 @@ pub struct DecodeOutcome {
     pub operations: u16,
 }
 
+/// How the decode reaches the accelerator.
+#[derive(Clone, Copy)]
+pub enum Aperture {
+    /// Through the caller's register callbacks.
+    Callbacks(MicroblossomRustMmio),
+    /// Through a memory-mapped register window at this base address.
+    Window(usize),
+}
+
+impl Aperture {
+    /// Identifies the accelerator behind the aperture: the window base, or the callback
+    /// context.
+    fn key(self) -> usize {
+        match self {
+            Aperture::Callbacks(mmio) => mmio.context as usize,
+            Aperture::Window(base) => base,
+        }
+    }
+}
+
+/// Forgets which accelerator was verified and reset, so the next decode prepares it again.
+/// Returns false while a decode holds the workspace.
+pub fn unprepare() -> bool {
+    let Some(_guard) = WorkspaceGuard::acquire() else {
+        return false;
+    };
+    unsafe { initialized_workspace() }.prepared = None;
+    true
+}
+
 pub fn decode(
-    mmio: MicroblossomRustMmio,
+    aperture: Aperture,
     defects_le: &[u8],
     defect_count: usize,
     correction_edges: &mut [u16],
@@ -532,19 +686,46 @@ pub fn decode(
     let Some(_guard) = WorkspaceGuard::acquire() else {
         return outcome(MICROBLOSSOM_DECODE_ACCELERATOR_FAILURE, 0, 0);
     };
-    let workspace = unsafe {
+    let workspace = unsafe { initialized_workspace() };
+    if matches!(aperture, Aperture::Callbacks(_)) {
+        // Callbacks name no fixed accelerator: each decode through them prepares it.
+        workspace.prepared = None;
+    }
+    decode_with_workspace(
+        workspace,
+        aperture,
+        defects_le,
+        defect_count,
+        correction_edges,
+    )
+}
+
+/// Initializes the decoder workspace if no decode has done so yet, so that the first
+/// decode does not pay for it. Returns false while a decode holds the workspace.
+pub fn prepare() -> bool {
+    let Some(_guard) = WorkspaceGuard::acquire() else {
+        return false;
+    };
+    let _ = unsafe { initialized_workspace() };
+    true
+}
+
+/// # Safety
+///
+/// The caller must hold the `WorkspaceGuard`.
+unsafe fn initialized_workspace() -> &'static mut ServiceWorkspace {
+    unsafe {
         if !WORKSPACE_INITIALIZED.load(Ordering::Relaxed) {
             ServiceWorkspace::initialize_in_place((*WORKSPACE.0.get()).as_mut_ptr());
             WORKSPACE_INITIALIZED.store(true, Ordering::Release);
         }
         (&mut *WORKSPACE.0.get()).assume_init_mut()
-    };
-    decode_with_workspace(workspace, mmio, defects_le, defect_count, correction_edges)
+    }
 }
 
 fn decode_with_workspace(
     workspace: &mut ServiceWorkspace,
-    mmio: MicroblossomRustMmio,
+    aperture: Aperture,
     defects_le: &[u8],
     defect_count: usize,
     correction_edges: &mut [u16],
@@ -554,7 +735,6 @@ fn decode_with_workspace(
     }
     #[cfg(feature = "offloading")]
     record_prematched(&[], &[]);
-    let decode_start = cycle_count();
     let mut previous = None;
     let mut index = 0usize;
     while index < defect_count {
@@ -570,48 +750,63 @@ fn decode_with_workspace(
         index += 1;
     }
 
-    let expected_weight_bits = workspace.expected_weight_bits;
-    let driver = &mut workspace.dual.driver.driver;
-    driver.begin(mmio);
-    if !driver.verify_hardware(expected_weight_bits) {
-        return outcome(
-            driver
-                .status()
-                .unwrap_or(MICROBLOSSOM_DECODE_ACCELERATOR_FAILURE),
-            0,
-            driver.operations as u16,
-        );
+    // An empty syndrome has the empty matching and the empty correction. The accelerator
+    // is not used: it was left reset by the previous decode.
+    if defect_count == 0 {
+        return outcome(MICROBLOSSOM_DECODE_OK, 0, 0);
     }
 
+    let expected_weight_bits = workspace.expected_weight_bits;
+    let key = aperture.key();
+    let driver = &mut workspace.dual.driver.driver;
+    driver.begin(aperture);
     workspace.primal.reset();
     workspace.primal.nodes.blossom_begin = graph::DEFECT_NODE_CAPACITY;
-    workspace.dual.reset();
-    if let Some(status) = workspace.dual.driver.driver.status() {
-        return failed_cleanup(workspace, status, correction_edges);
+    if workspace.prepared != Some(key) {
+        // Verify the accelerator and reset it, once per accelerator: every decode ends
+        // with a reset, so a prepared accelerator is reset when the next decode starts.
+        workspace.prepared = None;
+        if !driver.verify_hardware(expected_weight_bits) {
+            return outcome(
+                driver
+                    .status()
+                    .unwrap_or(MICROBLOSSOM_DECODE_ACCELERATOR_FAILURE),
+                0,
+                driver.operations as u16,
+            );
+        }
+        // The accumulator holds whatever earlier decodes left (a reset keeps it): with
+        // offloading their growth, and without it the growth of a find whose readout an
+        // aborted decode never read (a readout would have cleared it). Without this clear, a
+        // plain decode would take that growth as its first find's.
+        workspace.dual.driver.driver.clear_accumulated_growth(true);
+        workspace.dual.reset();
+        if let Some(status) = workspace.dual.driver.driver.status() {
+            return failed_cleanup(workspace, status, correction_edges);
+        }
+        workspace.prepared = Some(key);
+        workspace.dual.driver.driver.operations = 0;
+    } else {
+        workspace.dual.driver.blossom_tracker.clear();
     }
 
     index = 0;
     while index < defect_count {
-        let Some(vertex) = compact_vertex(workspace.defects[index]) else {
-            return failed_cleanup(
-                workspace,
-                MICROBLOSSOM_DECODE_INVALID_SYNDROME,
-                correction_edges,
-            );
+        // The defects were checked above (each below VERTEX_COUNT), and a defect's node is its
+        // index (below MAX_DEFECTS): neither is the index type's maximum.
+        let vertex = unsafe {
+            CompactVertexIndex::new_unchecked(workspace.defects[index] as CompactNodeNum)
         };
-        let Some(node) = compact_node(index as u16) else {
-            return failed_cleanup(
-                workspace,
-                MICROBLOSSOM_DECODE_ACCELERATOR_FAILURE,
-                correction_edges,
-            );
-        };
+        let node = unsafe { CompactNodeIndex::new_unchecked(index as CompactNodeNum) };
         workspace.dual.add_defect(vertex, node);
-        if let Some(status) = workspace.dual.driver.driver.status() {
-            return failed_cleanup(workspace, status, correction_edges);
-        }
         index += 1;
     }
+    // A fault is kept, and every access after it is refused without reaching the accelerator,
+    // so one check after the loop gives the status the first failed add would have.
+    if let Some(status) = workspace.dual.driver.driver.status() {
+        return failed_cleanup(workspace, status, correction_edges);
+    }
+    prepare_defect_nodes(&mut workspace.primal, defect_count);
 
     let mut obstacle_count = 0u32;
     loop {
@@ -639,9 +834,8 @@ fn decode_with_workspace(
                 correction_edges,
             );
         }
-        if let Some(status) = workspace.dual.driver.driver.status() {
-            return failed_cleanup(workspace, status, correction_edges);
-        }
+        // A fault in the resolve's writes is kept, and the next find is refused without an
+        // access, so the status check after that find reports it.
         obstacle_count += 1;
     }
 
@@ -710,14 +904,12 @@ fn decode_with_workspace(
         );
     }
 
-    let solved = cycle_count();
-    let materialization = materialize_correction(
+    let materialization = materialize_validated_correction(
         &mut workspace.materializer,
         &workspace.defects[..defect_count],
         &workspace.matching[..matching_count],
         correction_edges,
     );
-    let materialized = cycle_count();
     let edge_count = match materialization {
         Ok(result) => result.edge_count,
         Err(error) => {
@@ -726,12 +918,16 @@ fn decode_with_workspace(
     };
 
     workspace.primal.reset();
+    if KEEP_ACCUMULATED_GROWTH && workspace.dual.driver.driver.grown_read >= CLEAR_ACCUMULATED_AT {
+        // The total this decode read last carries into the next one (a reset keeps it).
+        workspace.dual.driver.driver.clear_accumulated_growth(false);
+    }
     workspace.dual.reset();
     if let Some(status) = workspace.dual.driver.driver.status() {
+        workspace.prepared = None;
         clear_edges(correction_edges);
         return outcome(status, 0, workspace.dual.driver.driver.operations as u16);
     }
-    record_decode_timing([decode_start, solved, materialized, cycle_count()]);
     outcome(
         MICROBLOSSOM_DECODE_OK,
         edge_count,
@@ -771,6 +967,7 @@ fn failed_cleanup(
     status: u16,
     correction_edges: &mut [u16],
 ) -> DecodeOutcome {
+    workspace.prepared = None;
     clear_edges(correction_edges);
     workspace.primal.reset();
     workspace.dual.reset();
@@ -833,11 +1030,13 @@ fn obstacle_is_safe(primal: &Primal, obstacle: &CompactObstacle, defect_count: u
     let Some(touch_1) = touch_1.option() else {
         return false;
     };
-    if !valid_node(primal, node_1, defect_count)
-        || !valid_node(primal, touch_1, defect_count)
-        || vertex_1.get() as usize >= graph::VERTEX_COUNT
-        || vertex_2.get() as usize >= graph::VERTEX_COUNT
-    {
+    // A conflict comes from `read_obstacle`, which only returns one whose vertices are below
+    // VERTEX_COUNT.
+    debug_assert!(
+        (vertex_1.get() as usize) < graph::VERTEX_COUNT
+            && (vertex_2.get() as usize) < graph::VERTEX_COUNT
+    );
+    if !valid_node(primal, node_1, defect_count) || !valid_node(primal, touch_1, defect_count) {
         return false;
     }
     match (node_2.option(), touch_2.option()) {
