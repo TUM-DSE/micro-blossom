@@ -83,7 +83,14 @@ nix build .#examples.r5-coprocessor    # circuit-level d9 on the QShell V80 R5 s
 nix build .#examples.a72-layer-fusion  # lattice surgery with layer fusion, controlled by the A72
 ```
 
-A hardware test runs an example's images on a board and compares the results with RTL simulation (`nix run .#hardwareTests.<name> -- --board v80`); see QShell's [hardware test documentation](https://github.com/TUM-DSE/QShell/blob/develop/docs/hardware-tests.md).
+A hardware test runs an example's images on a board and compares the results with RTL simulation (`nix run .#hardwareTests.<name> -- --board v80`); see QShell's [hardware test documentation](https://github.com/TUM-DSE/QShell/blob/develop/docs/reference/hardware-tests.md):
+
+```sh
+nix run .#hardwareTests.r5-d9 -- --board v80               # d9 decodes through the R5, byte-exact
+nix run .#hardwareTests.a72-lattice-surgery -- --board v80 # lattice surgery decoded by the A72
+```
+
+`r5-d9` loads the image's R5 firmware, binds its endpoint and configures QShell's route, decodes every d9 corpus case once and then 2,000 times each (the host round trip is reported, not gated), and unbinds. Every response must equal the record the firmware builds from the RTL co-simulation's decode (`nix build .#hardwareTests.r5-d9.expected`).
 
 Other graphs and distances, the intermediate stages, the checks and the U280 deployment are described in [docs/nix-builds.md](docs/nix-builds.md).
 

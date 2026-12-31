@@ -607,6 +607,11 @@ let
       rtlCosim = mkR5RtlCosim {
         inherit service graphEntry outputPrefix;
       };
+      # The corpus cases only, no random syndromes.
+      rtlCosimCorpus = mkR5RtlCosim {
+        inherit service graphEntry outputPrefix;
+        corpusOnly = true;
+      };
       inherit
         outputPrefix
         graphEntry
@@ -620,12 +625,13 @@ let
   # The production decoder (host build) against the generated
   # accelerator RTL in Verilator: corpus plus seeded random syndromes,
   # SolverSerial weights, and with offloading the recovered pairs equal
-  # the accelerator's own pre-matchings.
+  # the accelerator's own pre-matchings. `corpusOnly`: no random syndromes.
   mkR5RtlCosim =
     {
       service,
       graphEntry,
       outputPrefix,
+      corpusOnly ? false,
     }:
     let
       inherit (service) spec;
@@ -646,7 +652,7 @@ let
     in
     assert accelerator.supportOffloading == service.offloading;
     craneLib.mkCargoDerivation {
-      pname = "${outputPrefix}-r5-rtl-cosim";
+      pname = "${outputPrefix}-r5-rtl-cosim${lib.optionalString corpusOnly "-corpus"}";
       version = "0.1.0";
       src = r5RustSource;
       cargoLock = ../src/cpu/r5-service-rust/Cargo.lock;
@@ -679,7 +685,14 @@ let
         export MICROBLOSSOM_R5_COSIM_GRAPH=${cosimGraph}
         export MICROBLOSSOM_R5_COSIM_RTL=${cosimRtl}
         export MICROBLOSSOM_R5_COSIM_CONFIG='${builtins.toJSON cosimConfig}'
-        export MICROBLOSSOM_R5_COSIM_CASES=${if isD3 then "1000" else "300"}
+        export MICROBLOSSOM_R5_COSIM_CASES=${
+          if corpusOnly then
+            "0"
+          else if isD3 then
+            "1000"
+          else
+            "300"
+        }
         export MICROBLOSSOM_R5_COSIM_RATE=${if isD3 then "0.03" else "0.003"}
         export MICROBLOSSOM_R5_COSIM_SEED=${if isD3 then "3" else "9"}
         export MICROBLOSSOM_R5_COSIM_OUT="$TMPDIR/cosim-out"

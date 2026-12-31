@@ -55,6 +55,15 @@ in
     application = a72LayerFusion;
     simTools = packages.microblossom-a72-sim-tools;
   };
+  hardwareTests.r5-d9 = import ./r5-d9-hardware-test.nix {
+    inherit pkgs lib;
+    inherit (qshell.lib.${system}) mkHardwareTest;
+    example = self.legacyPackages.${system}.examples.r5-coprocessor;
+    service = q.circuitR5Applications.circuit-level-d9;
+    modelLibrary = q.r5RustServiceModelLibraries.circuit-level-d9;
+    bridge = q.microblossomQshellCoyoteBridge;
+    routeConfig = q.microblossomQshellRouteConfig;
+  };
   microblossom-a72-accelerator = defaultAccelerator;
   microblossom-a72-lattice-surgery = latticeSurgery;
   microblossom-a72-coyote-application = defaultAccelerator.coyoteApplication;
