@@ -15,7 +15,7 @@
     qshell.url = "git+ssh://git@github.com/TUM-DSE/QShell.git?ref=fix/r5-rf-shell-c2h-length-mty&rev=3f63bd1895e5a2ac441f0a9debc63e1a37a93552";
     # Examples (lib.mkExample with the 333 MHz timing verdict). Separate from
     # `qshell`, so the images keep their derivations when it changes.
-    qshell-tests.url = "github:TUM-DSE/QShell/9c8fdb22c0a7b7ac7ffc7c8d47b0ac263c00d288";
+    qshell-tests.url = "github:TUM-DSE/QShell/1149d48679da54a2933abd90a88594b63ffedfcf";
     qshell-r5-accepted.follows = "qshell";
     coyote.follows = "qshell/coyote";
     # Host software only: QShell's host library and CLI (qshell-host) are
@@ -312,7 +312,9 @@
 
           microblossomScala = pkgs.stdenvNoCC.mkDerivation {
             pname = "microblossom-scala";
-            version = "1.0-${self.shortRev or "dirty"}";
+            # No commit in the version: the JAR depends only on scalaSource,
+            # so images keep their derivations across unrelated commits.
+            version = "1.0";
             src = scalaSource;
 
             nativeBuildInputs = [
@@ -4185,6 +4187,7 @@
             self.packages.${system}.microblossom-a72-lattice-surgery-layer-fusion-pipelined-loop-vfpga-source.accelerator;
           mkExample = inputs.qshell-tests.lib.${system}.mkExample;
           a72LayerFusion = latticeSurgeryLayerFusion.coyoteApplicationDirectControl;
+          pkgs = import nixpkgs { inherit system; };
           r5D9 = self.packages.${system}.microblossom-circuit-level-d9-v80-r5-app;
         in
         {
@@ -4205,6 +4208,17 @@
               };
               extras.package = r5D9;
             };
+          };
+          # Hardware tests on exactly the example images:
+          # nix run .#hardwareTests.<name> -- --board v80 --host rose
+          hardwareTests.a72-lattice-surgery = import ./nix/a72-lattice-surgery-hardware-test.nix {
+            inherit pkgs;
+            inherit (pkgs) lib;
+            inherit (inputs.qshell-tests.lib.${system}) mkHardwareTest;
+            example = self.legacyPackages.${system}.examples.a72-layer-fusion;
+            accelerator = latticeSurgeryLayerFusion;
+            application = a72LayerFusion;
+            simTools = self.packages.${system}.microblossom-a72-sim-tools;
           };
           microblossom-a72-accelerator = defaultAccelerator;
           microblossom-a72-lattice-surgery = latticeSurgery;
@@ -5993,6 +6007,9 @@
                   lib.mapAttrsToList (_: image: builtins.unsafeDiscardOutputDependency image.drvPath) example.images
                 )
               ) self.legacyPackages.${system}.examples
+              ++ lib.mapAttrsToList (
+                name: test: "${name} ${builtins.unsafeDiscardOutputDependency test.drvPath}"
+              ) self.legacyPackages.${system}.hardwareTests
             )
           );
         }

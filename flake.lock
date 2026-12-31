@@ -3181,17 +3181,17 @@
         "xdb": "xdb_4"
       },
       "locked": {
-        "lastModified": 1798700880,
-        "narHash": "sha256-UwZuQwcoNYY9L8C70zZfvZSMiodvRpmIWH2Ry3qpNnI=",
+        "lastModified": 1798708189,
+        "narHash": "sha256-zfzxp3Y26NCVafze+5tJpgl9N6TsCqMXAF9AayiYh2c=",
         "owner": "TUM-DSE",
         "repo": "QShell",
-        "rev": "9c8fdb22c0a7b7ac7ffc7c8d47b0ac263c00d288",
+        "rev": "1149d48679da54a2933abd90a88594b63ffedfcf",
         "type": "github"
       },
       "original": {
         "owner": "TUM-DSE",
         "repo": "QShell",
-        "rev": "9c8fdb22c0a7b7ac7ffc7c8d47b0ac263c00d288",
+        "rev": "1149d48679da54a2933abd90a88594b63ffedfcf",
         "type": "github"
       }
     },
