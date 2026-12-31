@@ -150,7 +150,10 @@ pub(crate) struct SoftwareAccelerator {
     hardware_vertex_bits: u8,
     hardware_flags: u16,
     hardware_num_layers: u8,
-    maximum_growth: CompactWeight,
+    /// The accelerator's maximum-growth register (16 bits, as the RTL holds it).
+    maximum_growth: u16,
+    /// The accumulated growth since the last clear (a reset keeps it), reported by each readout.
+    accumulated_growth: u16,
     pending_readout: Option<(u64, u64)>,
     /// edges the model matched by itself before the last reset
     last_pre_matching: Vec<usize>,
@@ -159,6 +162,8 @@ pub(crate) struct SoftwareAccelerator {
     set_blossom_writes: u32,
     stuck_growth: bool,
     aperture: BTreeSet<u16>,
+    /// growth reported over the model's lifetime, clears and resets included
+    total_growth: u64,
 }
 
 impl SoftwareAccelerator {
@@ -176,7 +181,8 @@ impl SoftwareAccelerator {
             hardware_vertex_bits: graph::VERTEX_BITS as u8,
             hardware_flags: HARDWARE_FLAGS,
             hardware_num_layers: graph::NUM_LAYERS,
-            maximum_growth: CompactWeight::MAX,
+            maximum_growth: CompactWeight::MAX as u16,
+            accumulated_growth: 0,
             pending_readout: None,
             last_pre_matching: Vec::new(),
             callback_calls: 0,
@@ -184,6 +190,7 @@ impl SoftwareAccelerator {
             set_blossom_writes: 0,
             stuck_growth: false,
             aperture: BTreeSet::new(),
+            total_growth: 0,
         }
     }
 
@@ -200,11 +207,17 @@ impl SoftwareAccelerator {
         if self.stuck_growth {
             return Ok((0, (1u64 << 40) | (1u64 << 48)));
         }
-        let (obstacle, grown) =
-            DualTrackedDriver::find_conflict(&mut self.driver, self.maximum_growth);
+        // The step budget is the register minus the growth accumulated since the last reset
+        // or clear. A step never exceeds the largest edge weight, so the budget is capped at
+        // CompactWeight::MAX without changing any step.
+        let budget = self.maximum_growth.checked_sub(self.accumulated_growth).ok_or(())?;
+        let budget = CompactWeight::try_from(budget).unwrap_or(CompactWeight::MAX);
+        let (obstacle, grown) = DualTrackedDriver::find_conflict(&mut self.driver, budget);
         if grown < 0 {
             return Err(());
         }
+        self.accumulated_growth = self.accumulated_growth.wrapping_add(grown as u16);
+        self.total_growth += grown as u64;
         let mut node_1 = u16::MAX;
         let mut node_2 = u16::MAX;
         let mut touch_1 = u16::MAX;
@@ -245,7 +258,7 @@ impl SoftwareAccelerator {
             | ((vertex_2 as u64) << 16)
             | ((conflict_valid as u64) << 32)
             | ((max_growable as u64) << 40)
-            | ((grown as u16 as u64) << 48);
+            | ((self.accumulated_growth as u64) << 48);
         Ok((low, high))
     }
 
@@ -270,8 +283,10 @@ impl SoftwareAccelerator {
             0x000 => Ok(self.hardware_version as u64 | (1u64 << 32)),
             0x008 => Ok(self.hardware_info_word_1()),
             0x028 => {
-                if self.pending_readout.is_some() {
-                    return Err(());
+                // A readout stays valid until an instruction or a maximum-growth change
+                // invalidates it; reading again reports the same obstacle, as the RTL does.
+                if let Some(readout) = self.pending_readout {
+                    return Ok(readout.0);
                 }
                 let readout = self.encode_readout()?;
                 self.pending_readout = Some(readout);
@@ -287,11 +302,16 @@ impl SoftwareAccelerator {
         match offset {
             0x010 if strobe == 0xff && value >> 48 == 0 && (value >> 32) as u16 == 0 => {
                 let instruction = value as u32;
+                // an instruction invalidates the readout of the last find
+                self.pending_readout = None;
                 if instruction == 0x24 {
                     self.last_pre_matching = self.driver.pre_matching_edges();
                     DualStacklessDriver::reset(&mut self.driver);
-                    self.pending_readout = None;
-                    self.maximum_growth = CompactWeight::MAX;
+                    // The RTL clears the accumulated growth when the reset is issued, but the
+                    // reset's response writes back the value it was issued with
+                    // (MicroBlossomBus: grown + tag.accumulatedGrown), so a reset keeps it.
+                    // Only the clear register (0x018) zeroes it.
+                    self.maximum_growth = CompactWeight::MAX as u16;
                     return Ok(());
                 }
                 match instruction & 0x3 {
@@ -325,11 +345,15 @@ impl SoftwareAccelerator {
                 Ok(())
             }
             0x018 if strobe == 0x03 && value == 0 => {
-                self.pending_readout.take().ok_or(())?;
+                self.accumulated_growth = 0;
                 Ok(())
             }
-            0x020 if strobe == 0x03 && value <= CompactWeight::MAX as u64 => {
-                self.maximum_growth = value as CompactWeight;
+            0x020 if strobe == 0x03 && value <= u16::MAX as u64 => {
+                // a changed maximum growth invalidates the readout of the last find
+                if value as u16 != self.maximum_growth {
+                    self.pending_readout = None;
+                }
+                self.maximum_growth = value as u16;
                 Ok(())
             }
             _ => Err(()),
@@ -479,6 +503,64 @@ fn assert_semantic_correction(
     );
 }
 
+/// An accelerator whose accumulated growth is stale when a decode prepares it (with
+/// offloading what earlier decodes left; without it the growth of a find an aborted decode
+/// never read out) decodes like a clean one: a reset keeps the accumulator, so the
+/// preparation clears it. Without that clear, a plain decode would take the stale growth as
+/// its first find's, and fail closed once it passes CompactWeight::MAX.
+#[test]
+fn stale_accumulated_growth_does_not_change_a_prepared_decode() {
+    let cases: Vec<_> = corpus().iter().filter(|case| !case.defects.is_empty()).collect();
+    let mut checked = 0usize;
+    for case in &cases {
+        // One lock over each preparation and its decode: tests share the decoder workspace.
+        let _guard = test_decode_guard();
+        let mut clean = SoftwareAccelerator::new();
+        assert!(crate::decoder::unprepare());
+        let expected = decode_locked(&mut clean, case.defects);
+        assert_eq!(expected.0, MICROBLOSSOM_DECODE_OK, "{}", case.name);
+        for stale in [1u16, 12, 6000, 32767, 40000, 65500] {
+            let mut accelerator = SoftwareAccelerator::new();
+            accelerator.accumulated_growth = stale;
+            assert!(crate::decoder::unprepare());
+            let result = decode_locked(&mut accelerator, case.defects);
+            assert_eq!(result, expected, "{} stale {stale}", case.name);
+            checked += 1;
+        }
+    }
+    println!(
+        "MICROBLOSSOM_R5_STALE_GROWTH_PASS graph={} decodes={checked}",
+        graph::GRAPH_ID
+    );
+}
+
+/// One accelerator decodes the corpus over and over. A reset keeps the accumulated growth
+/// (as the RTL does), so without its clears the decoder's growth total would pass
+/// CompactWeight::MAX after enough decodes and the decode would fail closed; every round must
+/// give the first round's results.
+#[test]
+fn repeated_decodes_keep_their_results() {
+    let mut accelerator = SoftwareAccelerator::new();
+    let cases: Vec<_> = corpus().iter().filter(|case| !case.defects.is_empty()).collect();
+    let first: Vec<_> = cases.iter().map(|case| decode(&mut accelerator, case.defects)).collect();
+    assert!(accelerator.total_growth > 0, "the corpus does not grow");
+    let mut round = 1usize;
+    // Until the lifetime growth is twice what a 16-bit accumulator kept across decodes
+    // would allow.
+    while accelerator.total_growth <= 2 * CompactWeight::MAX as u64 {
+        for (case, expected) in cases.iter().zip(&first) {
+            let result = decode(&mut accelerator, case.defects);
+            assert_eq!(&result, expected, "{} round {round}", case.name);
+        }
+        round += 1;
+    }
+    println!(
+        "MICROBLOSSOM_R5_REPEATED_DECODE_PASS graph={} rounds={round} growth={}",
+        graph::GRAPH_ID,
+        accelerator.total_growth
+    );
+}
+
 #[test]
 fn callback_accelerator_matches_solver_serial_corpus() {
     let initializer = initializer();
@@ -487,14 +569,21 @@ fn callback_accelerator_matches_solver_serial_corpus() {
         let mut accelerator = SoftwareAccelerator::new();
         let (status, corrections, operations) = decode(&mut accelerator, case.defects);
         assert_eq!(status, MICROBLOSSOM_DECODE_OK, "{}", case.name);
-        assert!(operations > 0, "{}: no MMIO operations", case.name);
+        assert!(
+            operations > 0 || case.defects.is_empty(),
+            "{}: no MMIO operations",
+            case.name
+        );
         assert_semantic_correction(&initializer, case, &corrections);
         reference_blossom_cases += usize::from(case.expect_blossom);
         if !case.defects.is_empty() {
+            // The clear (0x018) comes before the reset that prepares the accelerator, and
+            // without offloading after every readout too.
+            let expected_aperture = BTreeSet::from([0x000, 0x008, 0x010, 0x018, 0x020, 0x028, 0x030]);
             assert_eq!(
                 accelerator.aperture,
-                BTreeSet::from([0x000, 0x008, 0x010, 0x018, 0x020, 0x028, 0x030]),
-                "{}: driver did not use the exact seven-register aperture",
+                expected_aperture,
+                "{}: driver did not use the expected register aperture",
                 case.name
             );
         }
@@ -606,7 +695,140 @@ fn malformed_inputs_and_nonconvergence_are_bounded() {
     assert_eq!(status, MICROBLOSSOM_DECODE_ACCELERATOR_INCOMPLETE);
     assert!(corrections.is_empty());
     assert_eq!(operations as u32, MAX_MMIO_OPERATIONS);
-    assert_eq!(accelerator.callback_calls, MAX_MMIO_OPERATIONS);
+    // Four more calls verify the accelerator, clear its accumulated growth and reset it
+    // before the decode (not counted).
+    assert_eq!(accelerator.callback_calls, MAX_MMIO_OPERATIONS + 4);
+}
+
+/// Pairs of pre-matched edges: (defect, peer defect or virtual vertex, peer is a defect).
+#[cfg(feature = "offloading")]
+fn pre_matched_pairs(edges: &[usize]) -> BTreeSet<(u16, u16, bool)> {
+    edges
+        .iter()
+        .map(|&edge_index| {
+            let edge = graph::WEIGHTED_EDGES[edge_index];
+            let (left, right) = (edge.left(), edge.right());
+            if graph::is_virtual(left) {
+                (right, left, false)
+            } else if graph::is_virtual(right) {
+                (left, right, false)
+            } else {
+                (left.min(right), left.max(right), true)
+            }
+        })
+        .collect()
+}
+
+#[cfg(feature = "offloading")]
+fn pair_weight(pair: &(u16, u16, bool)) -> u32 {
+    graph::WEIGHTED_EDGES
+        .iter()
+        .filter(|edge| {
+            (edge.left(), edge.right()) == (pair.0, pair.1)
+                || (edge.left(), edge.right()) == (pair.1, pair.0)
+        })
+        .map(|edge| edge.weight() as u32)
+        .min()
+        .expect("recovered pair is not a graph edge")
+}
+
+/// Syndromes of independent edge errors, `rate` per edge, from a fixed seed.
+#[cfg(feature = "offloading")]
+fn random_syndromes(count: usize, rate: f64, seed: u64) -> Vec<Vec<u16>> {
+    let mut state = seed | 1;
+    let mut next = move || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state >> 11) as f64 / (1u64 << 53) as f64
+    };
+    (0..count)
+        .map(|_| {
+            let mut parity = vec![false; graph::VERTEX_COUNT];
+            for edge in graph::WEIGHTED_EDGES.iter() {
+                if next() < rate {
+                    parity[edge.left() as usize] ^= true;
+                    parity[edge.right() as usize] ^= true;
+                }
+            }
+            (0..graph::VERTEX_COUNT as u16)
+                .filter(|&vertex| parity[vertex as usize] && !graph::is_virtual(vertex))
+                .collect()
+        })
+        .collect()
+}
+
+/// The recovered pairs of every decode equal the pairs the offloading model
+/// matched by itself; decodes stay minimum-weight.
+#[cfg(feature = "offloading")]
+#[test]
+fn offloading_recovers_the_accelerator_pre_matchings() {
+    let initializer = initializer();
+    let cases: usize = option_env!("MICROBLOSSOM_R5_RANDOM_CASES")
+        .map(|value| value.parse().expect("MICROBLOSSOM_R5_RANDOM_CASES"))
+        .unwrap_or(300);
+    let rate: f64 = option_env!("MICROBLOSSOM_R5_RANDOM_RATE")
+        .map(|value| value.parse().expect("MICROBLOSSOM_R5_RANDOM_RATE"))
+        .unwrap_or(if graph::VERTEX_COUNT == 19 {
+            0.03
+        } else {
+            0.003
+        });
+    let mut syndromes: Vec<(String, Vec<u16>)> = corpus()
+        .iter()
+        .map(|case| (case.name.to_string(), case.defects.to_vec()))
+        .collect();
+    for (index, defects) in random_syndromes(cases, rate, 0x5eed_0ff1_0ad5)
+        .into_iter()
+        .enumerate()
+    {
+        syndromes.push((format!("random-{index}"), defects));
+    }
+    let mut accelerator = SoftwareAccelerator::new();
+    let (mut identical, mut equal_weight, mut with_prematch, mut prematched_defects) =
+        (0usize, 0usize, 0usize, 0usize);
+    for (name, defects) in &syndromes {
+        let case = CorpusCase {
+            name: Box::leak(name.clone().into_boxed_str()),
+            defects: Box::leak(defects.clone().into_boxed_slice()),
+            expect_blossom: false,
+        };
+        // an empty syndrome is decoded without the accelerator, which then reports nothing
+        accelerator.last_pre_matching.clear();
+        let ((status, corrections, _), recovered) =
+            decode_prematched(&mut accelerator, case.defects);
+        assert_eq!(status, MICROBLOSSOM_DECODE_OK, "{name}: {defects:?}");
+        assert_semantic_correction(&initializer, &case, &corrections);
+        let actual = pre_matched_pairs(&accelerator.last_pre_matching);
+        if !actual.is_empty() {
+            with_prematch += 1;
+            prematched_defects += actual.iter().map(|pair| 1 + pair.2 as usize).sum::<usize>();
+        }
+        if recovered == actual {
+            identical += 1;
+            continue;
+        }
+        let covered = |pairs: &BTreeSet<(u16, u16, bool)>| -> BTreeSet<u16> {
+            pairs
+                .iter()
+                .flat_map(|&(a, b, peer)| if peer { vec![a, b] } else { vec![a] })
+                .collect()
+        };
+        let weight =
+            |pairs: &BTreeSet<(u16, u16, bool)>| -> u32 { pairs.iter().map(pair_weight).sum() };
+        assert!(
+            covered(&recovered) == covered(&actual) && weight(&recovered) == weight(&actual),
+            "{name}: recovered {recovered:?} differ from the model's pre-matchings {actual:?}"
+        );
+        equal_weight += 1;
+    }
+    assert!(with_prematch > 0, "no decode exercised pre-matching");
+    println!(
+        "MICROBLOSSOM_R5_PREMATCH_MODEL_PASS graph={} decodes={} with_prematch={with_prematch} \
+         prematched_defects={prematched_defects} identical={identical} equal_weight={equal_weight}",
+        graph::GRAPH_ID,
+        syndromes.len()
+    );
 }
 
 /// Pairs of pre-matched edges: (defect, peer defect or virtual vertex, peer is a defect).

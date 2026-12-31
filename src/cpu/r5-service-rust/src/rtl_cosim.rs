@@ -386,10 +386,13 @@ fn rtl_cosimulation() {
             .checked_sub(1)
             .filter(|&i| i >= resets_before + 1);
         let actual = closing.map(|i| pairs_of(&cosim.pre_matchings[i]));
+        // An empty syndrome is decoded without the accelerator (no reset, so no closing
+        // pre-matching readout); its result is checked like any other decode.
+        let untouched_empty = defects.is_empty() && operations == 0 && recovered.is_empty();
         let ok = status == MICROBLOSSOM_DECODE_OK
             && syndrome == *defects
             && weight == minimum
-            && actual.as_ref() == Some(&recovered);
+            && (actual.as_ref() == Some(&recovered) || (untouched_empty && actual.is_none()));
         if let Some(actual) = actual.as_ref() {
             if !actual.is_empty() {
                 with_prematch += 1;

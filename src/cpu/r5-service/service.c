@@ -254,21 +254,41 @@ static void service_timing_record(const uint32_t marks[SERVICE_TIMING_PHASES + 1
     r5_service_timing.requests += 1u;
 }
 
-static uint16_t load16(const uint8_t *bytes) {
+/* Little-endian field access. A field at its natural alignment (every header and
+ * defect field of the word-aligned packet buffers) is one load or store; other
+ * addresses go byte by byte. Both orders give the same value on the little-endian R5
+ * and on the hosted models. */
+typedef uint16_t __attribute__((may_alias)) packet_half;
+
+static inline __attribute__((always_inline)) uint16_t load16(const uint8_t *bytes) {
+    if (((uintptr_t)bytes & 1u) == 0u) {
+        return *(const packet_half *)bytes;
+    }
     return (uint16_t)bytes[0] | ((uint16_t)bytes[1] << 8u);
 }
 
-static uint32_t load32(const uint8_t *bytes) {
+static inline __attribute__((always_inline)) uint32_t load32(const uint8_t *bytes) {
+    if (((uintptr_t)bytes & 3u) == 0u) {
+        return *(const uint32_t __attribute__((may_alias)) *)bytes;
+    }
     return (uint32_t)bytes[0] | ((uint32_t)bytes[1] << 8u) |
            ((uint32_t)bytes[2] << 16u) | ((uint32_t)bytes[3] << 24u);
 }
 
-static void store16(uint8_t *bytes, uint16_t value) {
+static inline __attribute__((always_inline)) void store16(uint8_t *bytes, uint16_t value) {
+    if (((uintptr_t)bytes & 1u) == 0u) {
+        *(packet_half *)bytes = value;
+        return;
+    }
     bytes[0] = (uint8_t)value;
     bytes[1] = (uint8_t)(value >> 8u);
 }
 
-static void store32(uint8_t *bytes, uint32_t value) {
+static inline __attribute__((always_inline)) void store32(uint8_t *bytes, uint32_t value) {
+    if (((uintptr_t)bytes & 3u) == 0u) {
+        *(uint32_t __attribute__((may_alias)) *)bytes = value;
+        return;
+    }
     bytes[0] = (uint8_t)value;
     bytes[1] = (uint8_t)(value >> 8u);
     bytes[2] = (uint8_t)(value >> 16u);
@@ -355,14 +375,36 @@ static void copy_packet_bytes(uint8_t *destination, const uint8_t *source, size_
     }
 }
 
-/* Zero test of a request region, as bytes up to a 4-byte boundary, then as 32-bit
- * words, then as bytes. */
+/* Zero test of a request region: the OR of all its bytes, as bytes up to a 4-byte boundary,
+ * then as 32-bit words (on the R5 eight at a time by one load-multiple from TCM), then as
+ * bytes. No early exit: the time does not depend on the contents. */
 static bool zero_packet_bytes(const uint8_t *bytes, size_t length) {
     uint32_t any = 0u;
     while (length != 0u && ((uintptr_t)bytes & 3u) != 0u) {
         any |= *bytes++;
         --length;
     }
+#if defined(__arm__)
+    if (length >= 32u) {
+        size_t blocks = length / 32u;
+        length -= blocks * 32u;
+        __asm__("1:\n\t"
+                "ldm %[p]!, {r4-r10, r12}\n\t"
+                "orr r4, r4, r5\n\t"
+                "orr r6, r6, r7\n\t"
+                "orr r8, r8, r9\n\t"
+                "orr r10, r10, r12\n\t"
+                "orr r4, r4, r6\n\t"
+                "orr r8, r8, r10\n\t"
+                "orr %[any], %[any], r4\n\t"
+                "subs %[n], %[n], #1\n\t"
+                "orr %[any], %[any], r8\n\t"
+                "bne 1b"
+                : [any] "+r"(any), [p] "+r"(bytes), [n] "+r"(blocks)
+                :
+                : "r4", "r5", "r6", "r7", "r8", "r9", "r10", "r12", "cc", "memory");
+    }
+#else
     while (length >= 32u) {
         const packet_word *words = (const packet_word *)bytes;
         any |= (words[0] | words[1] | words[2] | words[3]) |
@@ -370,6 +412,7 @@ static bool zero_packet_bytes(const uint8_t *bytes, size_t length) {
         bytes += 32u;
         length -= 32u;
     }
+#endif
     while (length >= 4u) {
         any |= *(const packet_word *)bytes;
         bytes += 4u;
@@ -407,6 +450,30 @@ static const uint8_t *aligned_graph_identity(void) {
         copied = true;
     }
     return identity;
+}
+
+/* The 32-byte graph identity field of a packet against, or from, the aligned copy: eight
+ * word accesses without a loop when the field is word-aligned (always, in the packet
+ * buffers), the general helpers otherwise. */
+static inline __attribute__((always_inline)) bool identity_field_equal(const uint8_t *field, const uint8_t *identity) {
+    if (((uintptr_t)field & 3u) == 0u) {
+        const packet_word *a = (const packet_word *)field;
+        const packet_word *b = (const packet_word *)identity;
+        return (((a[0] ^ b[0]) | (a[1] ^ b[1])) | ((a[2] ^ b[2]) | (a[3] ^ b[3])) |
+                ((a[4] ^ b[4]) | (a[5] ^ b[5])) | ((a[6] ^ b[6]) | (a[7] ^ b[7]))) == 0u;
+    }
+    return equal_packet_bytes(field, identity, 32u);
+}
+
+static void identity_field_copy(uint8_t *field, const uint8_t *identity) {
+    if (((uintptr_t)field & 3u) == 0u) {
+        packet_word *a = (packet_word *)field;
+        const packet_word *b = (const packet_word *)identity;
+        a[0] = b[0]; a[1] = b[1]; a[2] = b[2]; a[3] = b[3];
+        a[4] = b[4]; a[5] = b[5]; a[6] = b[6]; a[7] = b[7];
+        return;
+    }
+    copy_packet_bytes(field, identity, 32u);
 }
 
 #if defined(MICROBLOSSOM_RUST_DECODER_LINKED)
@@ -576,7 +643,17 @@ bool microblossom_service_provider_compatible(
            identity->endpoint_generation != 0u;
 }
 
+static inline __attribute__((always_inline)) bool generation_current(
+    const struct cyt_provider_status *status, uint32_t binding_generation,
+    uint32_t endpoint_generation);
+
 bool microblossom_service_generation_current(
+    const struct cyt_provider_status *status, uint32_t binding_generation,
+    uint32_t endpoint_generation) {
+    return generation_current(status, binding_generation, endpoint_generation);
+}
+
+static inline __attribute__((always_inline)) bool generation_current(
     const struct cyt_provider_status *status, uint32_t binding_generation,
     uint32_t endpoint_generation) {
     return status != (const void *)0 && binding_generation != 0u &&
@@ -584,6 +661,17 @@ bool microblossom_service_generation_current(
            status->selected && status->generation_acknowledged && !status->aborted &&
            status->binding_generation == binding_generation &&
            status->endpoint_generation == endpoint_generation;
+}
+
+/* The bound service's binding check: one provider status read (cyt_provider_read_status)
+ * and the generation comparison. */
+static enum cyt_provider_result service_read_bound_status(
+    cyt_provider *provider, uint32_t binding_generation, uint32_t endpoint_generation,
+    struct cyt_provider_status *status, bool *current) {
+    const enum cyt_provider_result result = cyt_provider_read_status(provider, status);
+    *current = result == CYT_PROVIDER_OK &&
+               generation_current(status, binding_generation, endpoint_generation);
+    return result;
 }
 
 bool microblossom_service_prepare_response_metadata(
@@ -595,17 +683,11 @@ bool microblossom_service_prepare_response_metadata(
         return false;
     }
     output->beat_count = 0u;
-    clear_packet_bytes(output->beat_id, sizeof(output->beat_id));
 #if defined(MICROBLOSSOM_WINDOW_SERVICE)
+    clear_packet_bytes(output->beat_id, sizeof(output->beat_id));
     if (input == (const void *)0 || input->beat_count != WINDOW_REQUEST_BEATS) {
         return false;
     }
-#else
-    if (input == (const void *)0 ||
-        input->beat_count != MICROBLOSSOM_REQUEST_BEATS) {
-        return false;
-    }
-#endif
     packet_id = input->beat_id[0];
     if (packet_id >= 64u) {
         return false;
@@ -615,14 +697,99 @@ bool microblossom_service_prepare_response_metadata(
             return false;
         }
     }
-#if defined(MICROBLOSSOM_WINDOW_SERVICE)
     output->beat_count = WINDOW_RESPONSE_BEATS;
     fill_packet_bytes(output->beat_id, packet_id, WINDOW_RESPONSE_BEATS);
-#else
-    output->beat_count = MICROBLOSSOM_RESPONSE_BEATS;
-    fill_packet_bytes(output->beat_id, packet_id, MICROBLOSSOM_RESPONSE_BEATS);
-#endif
     return true;
+#else
+    if (input == (const void *)0 ||
+        input->beat_count != MICROBLOSSOM_REQUEST_BEATS ||
+        (packet_id = input->beat_id[0]) >= 64u) {
+        clear_packet_bytes(output->beat_id, sizeof(output->beat_id));
+        return false;
+    }
+    if (((uintptr_t)input->beat_id & 3u) == 0u) {
+        /* The request's identities a word at a time (four per word), then the tail. */
+        const packet_word pattern = UINT32_C(0x01010101) * packet_id;
+        const packet_word *ids = (const packet_word *)input->beat_id;
+        packet_word differ = 0u;
+        for (beat = 0u; beat + 4u <= MICROBLOSSOM_REQUEST_BEATS; beat += 4u) {
+            differ |= ids[beat / 4u] ^ pattern;
+        }
+        for (; beat < MICROBLOSSOM_REQUEST_BEATS; ++beat) {
+            differ |= (packet_word)(input->beat_id[beat] ^ packet_id);
+        }
+        if (differ != 0u) {
+            clear_packet_bytes(output->beat_id, sizeof(output->beat_id));
+            return false;
+        }
+    } else {
+        for (beat = 1u; beat < MICROBLOSSOM_REQUEST_BEATS; ++beat) {
+            if (input->beat_id[beat] != packet_id) {
+                clear_packet_bytes(output->beat_id, sizeof(output->beat_id));
+                return false;
+            }
+        }
+    }
+    output->beat_count = MICROBLOSSOM_RESPONSE_BEATS;
+    /* The response beats carry the request's identity, the entries after them are zero:
+     * one pass over the identity array, a word at a time where it is word-aligned. */
+#if (MICROBLOSSOM_RESPONSE_BEATS % 4) == 0 && (CYT_PROVIDER_MAX_PACKET_BEATS % 4) == 0
+    if (((uintptr_t)output->beat_id & 3u) == 0u) {
+        const packet_word pattern = UINT32_C(0x01010101) * packet_id;
+        packet_word *ids = (packet_word *)output->beat_id;
+        for (beat = 0u; beat < MICROBLOSSOM_RESPONSE_BEATS / 4u; ++beat) {
+            ids[beat] = pattern;
+        }
+        for (; beat < CYT_PROVIDER_MAX_PACKET_BEATS / 4u; ++beat) {
+            ids[beat] = 0u;
+        }
+        return true;
+    }
+#endif
+    fill_packet_bytes(output->beat_id, packet_id, MICROBLOSSOM_RESPONSE_BEATS);
+    clear_packet_bytes(output->beat_id + MICROBLOSSOM_RESPONSE_BEATS,
+                       sizeof(output->beat_id) - MICROBLOSSOM_RESPONSE_BEATS);
+    return true;
+#endif
+}
+
+/* The request's QShell header and request-prefix fields (all but the graph identity).
+ * In a word-aligned packet each header word is one load; the byte, halfword and
+ * reserved fields that share a word are compared together. Other addresses check field
+ * by field; both accept exactly the same records. */
+static inline __attribute__((always_inline)) bool request_header_fields_valid(const uint8_t *packet) {
+    if (((uintptr_t)packet & 3u) == 0u) {
+        const packet_word *w = (const packet_word *)packet;
+        return w[QSHELL_OFFSET_MAGIC / 4u] == QSHELL_MAGIC &&
+               w[QSHELL_OFFSET_ABI_VERSION / 4u] ==
+                   ((uint32_t)QSHELL_ABI_VERSION |
+                    ((uint32_t)QSHELL_CLASS_SYNDROME << 8u) |
+                    ((uint32_t)QSHELL_FLAG_END_OF_ROUND << 16u)) &&
+               w[QSHELL_OFFSET_HEADER_BYTES / 4u] == (uint32_t)QSHELL_HEADER_BYTES &&
+               w[QSHELL_OFFSET_PAYLOAD_BYTES / 4u] == MICROBLOSSOM_REQUEST_PAYLOAD_BYTES &&
+               w[QSHELL_OFFSET_SCHEMA_ID / 4u] == MICROBLOSSOM_SCHEMA_DECODE_REQUEST &&
+               w[QSHELL_OFFSET_DESTINATION_ENDPOINT_ID / 4u] != 0u &&
+               w[QSHELL_OFFSET_ROUTE_VERSION / 4u] != 0u &&
+               w[QSHELL_OFFSET_RECORD_SEQUENCE / 4u] == 0u &&
+               w[QSHELL_HEADER_BYTES / 4u] == REQUEST_MAGIC &&
+               (uint16_t)w[QSHELL_HEADER_BYTES / 4u + 1u] == SERVICE_VERSION;
+    }
+    return !(
+        load32(packet + QSHELL_OFFSET_MAGIC) != QSHELL_MAGIC ||
+        packet[QSHELL_OFFSET_ABI_VERSION] != QSHELL_ABI_VERSION ||
+        packet[QSHELL_OFFSET_RECORD_CLASS] != QSHELL_CLASS_SYNDROME ||
+        load16(packet + QSHELL_OFFSET_FLAGS) != QSHELL_FLAG_END_OF_ROUND ||
+        load16(packet + QSHELL_OFFSET_HEADER_BYTES) != QSHELL_HEADER_BYTES ||
+        load16(packet + QSHELL_OFFSET_RESERVED) != 0u ||
+        load32(packet + QSHELL_OFFSET_PAYLOAD_BYTES) !=
+            MICROBLOSSOM_REQUEST_PAYLOAD_BYTES ||
+        load32(packet + QSHELL_OFFSET_SCHEMA_ID) !=
+            MICROBLOSSOM_SCHEMA_DECODE_REQUEST ||
+        load32(packet + QSHELL_OFFSET_DESTINATION_ENDPOINT_ID) == 0u ||
+        load32(packet + QSHELL_OFFSET_ROUTE_VERSION) == 0u ||
+        load32(packet + QSHELL_OFFSET_RECORD_SEQUENCE) != 0u ||
+        load32(packet + QSHELL_HEADER_BYTES) != REQUEST_MAGIC ||
+        load16(packet + QSHELL_HEADER_BYTES + 4u) != SERVICE_VERSION);
 }
 
 /* Decodes one request. With `edges_zeroed`, the first MICROBLOSSOM_MAX_CORRECTION_EDGES
@@ -665,23 +832,8 @@ static uint16_t decode_request(cyt_provider *provider, const uint8_t *packet,
         provider == (void *)0 || packet == (const void *)0 ||
         length != MICROBLOSSOM_REQUEST_PACKET_BYTES ||
         edge_capacity < MICROBLOSSOM_MAX_CORRECTION_EDGES ||
-        load32(packet + QSHELL_OFFSET_MAGIC) != QSHELL_MAGIC ||
-        packet[QSHELL_OFFSET_ABI_VERSION] != QSHELL_ABI_VERSION ||
-        packet[QSHELL_OFFSET_RECORD_CLASS] != QSHELL_CLASS_SYNDROME ||
-        load16(packet + QSHELL_OFFSET_FLAGS) != QSHELL_FLAG_END_OF_ROUND ||
-        load16(packet + QSHELL_OFFSET_HEADER_BYTES) != QSHELL_HEADER_BYTES ||
-        load16(packet + QSHELL_OFFSET_RESERVED) != 0u ||
-        load32(packet + QSHELL_OFFSET_PAYLOAD_BYTES) !=
-            MICROBLOSSOM_REQUEST_PAYLOAD_BYTES ||
-        load32(packet + QSHELL_OFFSET_SCHEMA_ID) !=
-            MICROBLOSSOM_SCHEMA_DECODE_REQUEST ||
-        load32(packet + QSHELL_OFFSET_DESTINATION_ENDPOINT_ID) == 0u ||
-        load32(packet + QSHELL_OFFSET_ROUTE_VERSION) == 0u ||
-        load32(packet + QSHELL_OFFSET_RECORD_SEQUENCE) != 0u ||
-        load32(packet + QSHELL_HEADER_BYTES) != REQUEST_MAGIC ||
-        load16(packet + QSHELL_HEADER_BYTES + 4u) != SERVICE_VERSION ||
-        !equal_packet_bytes(packet + QSHELL_HEADER_BYTES + 8u,
-                            aligned_graph_identity(), 32u)) {
+        !request_header_fields_valid(packet) ||
+        !identity_field_equal(packet + QSHELL_HEADER_BYTES + 8u, aligned_graph_identity())) {
         return decode_failure(MICROBLOSSOM_DECODE_MALFORMED_RECORD, edges,
                               edge_capacity, edge_count);
     }
@@ -723,6 +875,25 @@ static uint16_t decode_request(cyt_provider *provider, const uint8_t *packet,
             return decode_failure(MICROBLOSSOM_DECODE_ACCELERATOR_FAILURE, edges,
                                   edge_capacity, edge_count);
         }
+        if (count == 0u) {
+            /* The empty syndrome, validated above: the decoder returns the empty
+             * correction without an accelerator operation, so it is not entered. The
+             * correction output and the operation count are already zero. */
+#if defined(MICROBLOSSOM_RPU_DIRECT)
+            service_timing_mmio_operations = 0u;
+#endif
+            return MICROBLOSSOM_DECODE_OK;
+        }
+#if defined(MICROBLOSSOM_RPU_DIRECT)
+        /* The service step's decode reaches the accelerator through the direct window
+         * itself: one device access per register operation, no callbacks. */
+        if (edges_zeroed) {
+            rust_status = microblossom_rust_service_decode_window(
+                RPU_ACCELERATOR_BASE, packet + QSHELL_HEADER_BYTES + REQUEST_PREFIX_BYTES,
+                count, edges, MICROBLOSSOM_MAX_CORRECTION_EDGES, edge_count, operations);
+            service_timing_mmio_operations = *operations;
+        } else
+#endif
         rust_status = edges_zeroed
                           ? microblossom_rust_service_decode_zeroed(
                                 &mmio, packet + QSHELL_HEADER_BYTES + REQUEST_PREFIX_BYTES,
@@ -874,24 +1045,42 @@ static void write_response_record(uint8_t *output, uint32_t request_source,
                                   const uint16_t *edges, uint16_t edge_count,
                                   uint16_t operations) {
     size_t index;
-    store32(output + QSHELL_OFFSET_MAGIC, QSHELL_MAGIC);
-    output[QSHELL_OFFSET_ABI_VERSION] = QSHELL_ABI_VERSION;
-    output[QSHELL_OFFSET_RECORD_CLASS] = QSHELL_CLASS_CORRECTION;
-    store16(output + QSHELL_OFFSET_FLAGS, QSHELL_FLAG_END_OF_ROUND);
-    store16(output + QSHELL_OFFSET_HEADER_BYTES, QSHELL_HEADER_BYTES);
-    store16(output + QSHELL_OFFSET_RESERVED, 0u);
-    store32(output + QSHELL_OFFSET_PAYLOAD_BYTES,
-            MICROBLOSSOM_RESPONSE_PAYLOAD_BYTES);
-    store32(output + QSHELL_OFFSET_SCHEMA_ID,
-            MICROBLOSSOM_SCHEMA_DECODE_RESULT);
-    store32(output + QSHELL_OFFSET_SOURCE_ENDPOINT_ID, request_destination);
-    store32(output + QSHELL_OFFSET_DESTINATION_ENDPOINT_ID, request_source);
-    store32(output + QSHELL_HEADER_BYTES, RESULT_MAGIC);
-    store16(output + QSHELL_HEADER_BYTES + 4u, SERVICE_VERSION);
-    store16(output + QSHELL_HEADER_BYTES + 6u, status);
-    copy_packet_bytes(output + QSHELL_HEADER_BYTES + 8u, aligned_graph_identity(), 32u);
-    store16(output + QSHELL_HEADER_BYTES + 40u, edge_count);
-    store16(output + QSHELL_HEADER_BYTES + 42u, operations);
+    if (((uintptr_t)output & 3u) == 0u) {
+        /* Word-aligned record: the fields that share a word are written together. */
+        packet_word *w = (packet_word *)output;
+        w[QSHELL_OFFSET_MAGIC / 4u] = QSHELL_MAGIC;
+        w[QSHELL_OFFSET_ABI_VERSION / 4u] = (uint32_t)QSHELL_ABI_VERSION |
+                                             ((uint32_t)QSHELL_CLASS_CORRECTION << 8u) |
+                                             ((uint32_t)QSHELL_FLAG_END_OF_ROUND << 16u);
+        w[QSHELL_OFFSET_HEADER_BYTES / 4u] = (uint32_t)QSHELL_HEADER_BYTES;
+        w[QSHELL_OFFSET_PAYLOAD_BYTES / 4u] = MICROBLOSSOM_RESPONSE_PAYLOAD_BYTES;
+        w[QSHELL_OFFSET_SCHEMA_ID / 4u] = MICROBLOSSOM_SCHEMA_DECODE_RESULT;
+        w[QSHELL_OFFSET_SOURCE_ENDPOINT_ID / 4u] = request_destination;
+        w[QSHELL_OFFSET_DESTINATION_ENDPOINT_ID / 4u] = request_source;
+        w[QSHELL_HEADER_BYTES / 4u] = RESULT_MAGIC;
+        w[QSHELL_HEADER_BYTES / 4u + 1u] = (uint32_t)SERVICE_VERSION | ((uint32_t)status << 16u);
+        identity_field_copy(output + QSHELL_HEADER_BYTES + 8u, aligned_graph_identity());
+        w[(QSHELL_HEADER_BYTES + 40u) / 4u] = (uint32_t)edge_count | ((uint32_t)operations << 16u);
+    } else {
+        store32(output + QSHELL_OFFSET_MAGIC, QSHELL_MAGIC);
+        output[QSHELL_OFFSET_ABI_VERSION] = QSHELL_ABI_VERSION;
+        output[QSHELL_OFFSET_RECORD_CLASS] = QSHELL_CLASS_CORRECTION;
+        store16(output + QSHELL_OFFSET_FLAGS, QSHELL_FLAG_END_OF_ROUND);
+        store16(output + QSHELL_OFFSET_HEADER_BYTES, QSHELL_HEADER_BYTES);
+        store16(output + QSHELL_OFFSET_RESERVED, 0u);
+        store32(output + QSHELL_OFFSET_PAYLOAD_BYTES,
+                MICROBLOSSOM_RESPONSE_PAYLOAD_BYTES);
+        store32(output + QSHELL_OFFSET_SCHEMA_ID,
+                MICROBLOSSOM_SCHEMA_DECODE_RESULT);
+        store32(output + QSHELL_OFFSET_SOURCE_ENDPOINT_ID, request_destination);
+        store32(output + QSHELL_OFFSET_DESTINATION_ENDPOINT_ID, request_source);
+        store32(output + QSHELL_HEADER_BYTES, RESULT_MAGIC);
+        store16(output + QSHELL_HEADER_BYTES + 4u, SERVICE_VERSION);
+        store16(output + QSHELL_HEADER_BYTES + 6u, status);
+        identity_field_copy(output + QSHELL_HEADER_BYTES + 8u, aligned_graph_identity());
+        store16(output + QSHELL_HEADER_BYTES + 40u, edge_count);
+        store16(output + QSHELL_HEADER_BYTES + 42u, operations);
+    }
     for (index = 0u; index < edge_count; ++index) {
         store16(output + QSHELL_HEADER_BYTES + RESPONSE_PREFIX_BYTES + 2u * index,
                 edges[index]);
@@ -1220,12 +1409,22 @@ void microblossom_service_runtime_init(
         runtime->connection = MICROBLOSSOM_SERVICE_CLOSED;
     }
     clear_job_storage();
+#if defined(MICROBLOSSOM_RUST_DECODER_LINKED)
+    /* The decoder workspace is initialized here, not by the first request, and the
+     * accelerator is verified again by the next decode. */
+    (void)microblossom_rust_service_prepare();
+    (void)microblossom_rust_service_unprepare();
+#endif
 }
 
 static void service_unbind(struct microblossom_service_runtime *runtime) {
     runtime->connection = MICROBLOSSOM_SERVICE_OPEN_UNBOUND;
     runtime->binding_generation = 0u;
     clear_job_storage();
+#if defined(MICROBLOSSOM_RUST_DECODER_LINKED)
+    /* The next binding's first decode verifies and resets the accelerator again. */
+    (void)microblossom_rust_service_unprepare();
+#endif
 }
 
 static void service_close(struct microblossom_service_runtime *runtime) {
@@ -1258,6 +1457,7 @@ enum microblossom_service_step_result microblossom_service_step(
     const struct cyt_provider_firmware_identity *firmware) {
     enum cyt_provider_result result;
     struct cyt_provider_status status;
+    bool binding_current = false;
 
     if (runtime == (void *)0 || firmware == (const void *)0) {
         clear_job_storage();
@@ -1356,16 +1556,16 @@ enum microblossom_service_step_result microblossom_service_step(
         return MICROBLOSSOM_SERVICE_JOB_FAILED;
     }
 
-    result = cyt_provider_read_status(runtime->provider, &status);
+    result = service_read_bound_status(runtime->provider, runtime->binding_generation,
+                                       runtime->identity.endpoint_generation, &status,
+                                       &binding_current);
     if (result != CYT_PROVIDER_OK) {
         record_status(3u, (uint32_t)result, 0u,
                       runtime->binding_generation);
         service_provider_failure(runtime, result);
         return MICROBLOSSOM_SERVICE_JOB_FAILED;
     }
-    if (!microblossom_service_generation_current(
-            &status, runtime->binding_generation,
-            runtime->identity.endpoint_generation)) {
+    if (!binding_current) {
         service_status_change(runtime, &status);
         return MICROBLOSSOM_SERVICE_CONNECTION_CHANGED;
     }
@@ -1485,16 +1685,16 @@ enum microblossom_service_step_result microblossom_service_step(
             return MICROBLOSSOM_SERVICE_JOB_FAILED;
         }
 
-        result = cyt_provider_read_status(runtime->provider, &status);
+        result = service_read_bound_status(runtime->provider, runtime->binding_generation,
+                                           runtime->identity.endpoint_generation, &status,
+                                           &binding_current);
         if (result != CYT_PROVIDER_OK) {
             record_status(3u, (uint32_t)result, 7u,
                           runtime->binding_generation);
             service_provider_failure(runtime, result);
             return MICROBLOSSOM_SERVICE_JOB_FAILED;
         }
-        if (!microblossom_service_generation_current(
-                &status, runtime->binding_generation,
-                runtime->identity.endpoint_generation)) {
+        if (!binding_current) {
             service_status_change(runtime, &status);
             return MICROBLOSSOM_SERVICE_JOB_FAILED;
         }

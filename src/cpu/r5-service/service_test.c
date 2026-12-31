@@ -34,7 +34,8 @@ struct mmio_trace_entry {
 };
 
 static void *software_accelerator;
-static struct mmio_trace_entry mmio_trace[4096];
+/* The operation limit plus the accesses that prepare the accelerator (at most four). */
+static struct mmio_trace_entry mmio_trace[4096 + 4];
 static size_t mmio_trace_count;
 static unsigned reenter_mmio_call;
 static bool reentered;
@@ -302,6 +303,8 @@ struct provider_mock {
     size_t receive_length;
     size_t receive_capacity;
     unsigned change_status_read;
+    /* the binding generation the firmware last acknowledged (cyt_provider_refresh_binding) */
+    uint32_t acknowledged_binding;
     unsigned open_calls;
     unsigned refresh_calls;
     unsigned status_calls;
@@ -351,6 +354,7 @@ static void reset_provider_mock(void) {
     mock.identity.endpoint_generation = 7u;
     mock.status.endpoint_generation = 7u;
     mock.status.binding_generation = 11u;
+    mock.acknowledged_binding = 11u;
     mock.status.available = true;
     mock.status.healthy = true;
     mock.status.selected = true;
@@ -379,6 +383,9 @@ enum cyt_provider_result cyt_provider_open(
 enum cyt_provider_result cyt_provider_refresh_binding(cyt_provider *provider) {
     assert(provider == (cyt_provider *)(uintptr_t)1u);
     ++mock.refresh_calls;
+    if (mock.refresh_result == CYT_PROVIDER_OK) {
+        mock.acknowledged_binding = mock.status.binding_generation;
+    }
     return mock.refresh_result;
 }
 
@@ -394,6 +401,27 @@ enum cyt_provider_result cyt_provider_read_status(
         mock.status = mock.changed_status;
     }
     *status = mock.status;
+    return CYT_PROVIDER_OK;
+}
+
+/* As the provider: STATUS, with the generations the firmware acknowledged and published.
+ * A binding register that differs from the acknowledged one has cleared the
+ * acknowledgement, and an endpoint register that differs from the published one means the
+ * identity was recovered (not healthy). */
+enum cyt_provider_result cyt_provider_read_binding_status(
+    cyt_provider *provider, struct cyt_provider_status *status) {
+    const enum cyt_provider_result result = cyt_provider_read_status(provider, status);
+    if (result != CYT_PROVIDER_OK) {
+        return result;
+    }
+    if (status->binding_generation != mock.acknowledged_binding) {
+        status->generation_acknowledged = false;
+    }
+    if (status->endpoint_generation != mock.identity.endpoint_generation) {
+        status->healthy = false;
+    }
+    status->binding_generation = mock.acknowledged_binding;
+    status->endpoint_generation = mock.identity.endpoint_generation;
     return CYT_PROVIDER_OK;
 }
 
@@ -477,6 +505,18 @@ enum cyt_provider_result cyt_provider_report_fault(cyt_provider *provider,
 
 #if defined(MICROBLOSSOM_RUST_DECODER_LINKED)
 static uint16_t production_singleton_operations;
+/* Accesses that verify and reset the accelerator before a decode through callbacks
+ * (two reads, the clear of the accumulated growth, which a reset keeps, and the reset
+ * write); they are not counted in the decode's operations. */
+#define PREPARE_CALLS 4u
+
+/* An offloading accelerator matches isolated pairs itself, so the decoder
+ * needs fewer MMIO operations for the same syndrome. */
+#if defined(MICROBLOSSOM_OFFLOADING)
+#define EXPECTED_OPERATIONS(plain, offloading) (offloading)
+#else
+#define EXPECTED_OPERATIONS(plain, offloading) (plain)
+#endif
 
 /* An offloading accelerator matches isolated pairs itself, so the decoder
  * needs fewer MMIO operations for the same syndrome. */
@@ -498,29 +538,25 @@ static void assert_success_trace(uint16_t operations, uint16_t expected_operatio
     if (expected_operations != 0u) {
         assert(operations == expected_operations);
     }
-    assert(mmio_calls == operations);
-    assert(mmio_trace_count == operations);
-    assert(reads + writes == operations);
-    assert(operations >= 14u);
+    assert(mmio_calls == operations + PREPARE_CALLS);
+    assert(mmio_trace_count == operations + PREPARE_CALLS);
+    assert(reads + writes == operations + PREPARE_CALLS);
+    assert(operations >= 5u);
     assert(!mmio_trace[0].write && mmio_trace[0].offset == UINT16_C(0x000));
     assert(!mmio_trace[1].write && mmio_trace[1].offset == UINT16_C(0x008));
-    assert(mmio_trace[2].write && mmio_trace[2].offset == UINT16_C(0x010));
-    assert(mmio_trace[2].value == UINT32_C(0x24));
-    assert(mmio_trace[2].strobe == UINT8_C(0xff));
-    assert(mmio_trace[operations - 4u].write &&
-           mmio_trace[operations - 4u].offset == UINT16_C(0x010) &&
-           mmio_trace[operations - 4u].value == UINT32_C(0x24) &&
-           mmio_trace[operations - 4u].strobe == UINT8_C(0xff));
-    assert(!mmio_trace[operations - 3u].write &&
-           mmio_trace[operations - 3u].offset == UINT16_C(0x028));
-    assert(!mmio_trace[operations - 2u].write &&
-           mmio_trace[operations - 2u].offset == UINT16_C(0x030));
-    assert(mmio_trace[operations - 1u].write &&
-           mmio_trace[operations - 1u].offset == UINT16_C(0x018) &&
-           mmio_trace[operations - 1u].value == 0u &&
-           mmio_trace[operations - 1u].strobe == UINT8_C(0x03));
+    assert(mmio_trace[2].write && mmio_trace[2].offset == UINT16_C(0x018));
+    assert(mmio_trace[2].value == 0u && mmio_trace[2].strobe == UINT8_C(0x03));
+    assert(mmio_trace[PREPARE_CALLS - 1u].write &&
+           mmio_trace[PREPARE_CALLS - 1u].offset == UINT16_C(0x010));
+    assert(mmio_trace[PREPARE_CALLS - 1u].value == UINT32_C(0x24));
+    assert(mmio_trace[PREPARE_CALLS - 1u].strobe == UINT8_C(0xff));
+    /* The decode ends with the reset instruction; no readout follows a reset. */
+    assert(mmio_trace[mmio_trace_count - 1u].write &&
+           mmio_trace[mmio_trace_count - 1u].offset == UINT16_C(0x010) &&
+           mmio_trace[mmio_trace_count - 1u].value == UINT32_C(0x24) &&
+           mmio_trace[mmio_trace_count - 1u].strobe == UINT8_C(0xff));
 
-    for (index = 0u; index < operations; ++index) {
+    for (index = 0u; index < mmio_trace_count; ++index) {
         for (aperture_index = 0u;
              aperture_index < sizeof(exact_aperture) / sizeof(exact_aperture[0]);
              ++aperture_index) {
@@ -542,6 +578,8 @@ static void assert_success_trace(uint16_t operations, uint16_t expected_operatio
         }
     }
     for (index = 0u; index < sizeof(seen) / sizeof(seen[0]); ++index) {
+        /* The preparation clears the accumulated growth (0x018), and without offloading
+         * every readout does too. */
         assert(seen[index]);
     }
 }
@@ -613,7 +651,13 @@ static void decode_semantic_case(const char *name, const uint16_t *defects,
         (cyt_provider *)1, packet, MICROBLOSSOM_REQUEST_PACKET_BYTES, edges,
         MICROBLOSSOM_MAX_CORRECTION_EDGES, &edge_count, &operations);
     assert(status == MICROBLOSSOM_DECODE_OK);
-    assert_success_trace(operations, expected_operations);
+    if (defect_count == 0u) {
+        /* An empty syndrome is decoded without the accelerator. */
+        assert(operations == expected_operations && operations == 0u);
+        assert(mmio_calls == 0u);
+    } else {
+        assert_success_trace(operations, expected_operations);
+    }
     assert_semantic_correction(defects, defect_count, edge_count,
                                minimum_weight);
     printf("MICROBLOSSOM_R5_PRODUCTION_TRACE graph=%s case=%s operations=%u reads=%u writes=%u correction_edges=%u weight=%u\n",
@@ -640,7 +684,7 @@ static void assert_sent_semantic_correction(const uint16_t *defects,
 
 static unsigned expected_singleton_mmio_calls(void) {
 #if defined(MICROBLOSSOM_RUST_DECODER_LINKED)
-    return production_singleton_operations;
+    return production_singleton_operations + PREPARE_CALLS;
 #else
     return 10u;
 #endif
@@ -721,34 +765,36 @@ static void test_decode_boundaries(void) {
     {
         static const uint16_t singleton_smoke[] = {0u};
         static const uint16_t direct_pair[] = {0u, 3u};
-        decode_semantic_case("empty", (const void *)0, 0u, 0u, 14u);
+        decode_semantic_case("empty", (const void *)0, 0u, 0u, 0u);
         decode_semantic_case("singleton-smoke", singleton_smoke, 1u, 12u,
-                             EXPECTED_OPERATIONS(20u, 15u));
-        production_singleton_operations = EXPECTED_OPERATIONS(20u, 15u);
+                             EXPECTED_OPERATIONS(10u, 5u));
+        production_singleton_operations = EXPECTED_OPERATIONS(10u, 5u);
         decode_semantic_case("direct-pair", direct_pair, 2u, 14u,
-                             EXPECTED_OPERATIONS(22u, 16u));
+                             EXPECTED_OPERATIONS(12u, 6u));
         if (MICROBLOSSOM_GRAPH_VERTEX_COUNT == 19u) {
             static const uint16_t singleton_other[] = {18u};
             static const uint16_t four_defects[] = {0u, 7u, 14u, 18u};
             static const uint16_t blossom_case[] = {0u, 3u, 4u, 13u};
             static const uint16_t tied_pair[] = {3u, 6u};
             decode_semantic_case("singleton-other", singleton_other, 1u, 12u,
-                                 EXPECTED_OPERATIONS(20u, 15u));
+                                 EXPECTED_OPERATIONS(10u, 5u));
             decode_semantic_case("four-defect", four_defects, 4u, 36u,
-                                 EXPECTED_OPERATIONS(45u, 40u));
+                                 EXPECTED_OPERATIONS(32u, 24u));
             decode_semantic_case("blossom", blossom_case, 4u, 28u,
-                                 EXPECTED_OPERATIONS(41u, 39u));
-            decode_semantic_case("equal-weight-tie", tied_pair, 2u, 26u, 27u);
+                                 EXPECTED_OPERATIONS(29u, 23u));
+            decode_semantic_case("equal-weight-tie", tied_pair, 2u, 26u,
+                                 EXPECTED_OPERATIONS(16u, 13u));
         } else {
             static const uint16_t singleton_other[] = {432u};
             static const uint16_t four_defects[] = {0u, 147u, 294u, 432u};
             static const uint16_t tied_pair[] = {0u, 6u};
             assert(MICROBLOSSOM_GRAPH_VERTEX_COUNT == 433u);
             decode_semantic_case("singleton-other", singleton_other, 1u, 12u,
-                                 EXPECTED_OPERATIONS(20u, 15u));
+                                 EXPECTED_OPERATIONS(10u, 5u));
             decode_semantic_case("four-defect", four_defects, 4u, 48u,
-                                 EXPECTED_OPERATIONS(38u, 18u));
-            decode_semantic_case("equal-weight-tie", tied_pair, 2u, 52u, 27u);
+                                 EXPECTED_OPERATIONS(25u, 8u));
+            decode_semantic_case("equal-weight-tie", tied_pair, 2u, 52u,
+                                 EXPECTED_OPERATIONS(16u, 13u));
         }
     }
 #else
@@ -815,6 +861,35 @@ static void test_decode_boundaries(void) {
     assert_failure_cleared(edge_count);
     assert(reads == 0u && writes == 0u);
 
+    /* Any one nonzero bit anywhere in the unused defect entries is rejected, for an even
+     * and an odd defect count (word-aligned and halfword-aligned padding start). */
+    {
+        static const uint16_t counts[] = {0u, 1u, 2u, 7u};
+        size_t which;
+        for (which = 0u; which < sizeof(counts) / sizeof(counts[0]); ++which) {
+            const uint16_t padded = counts[which];
+            size_t offset;
+            if (padded >= MICROBLOSSOM_MAX_DEFECTS) {
+                continue;
+            }
+            for (offset = QSHELL_HEADER_BYTES + 40u + 2u * (size_t)padded;
+                 offset < MICROBLOSSOM_REQUEST_PACKET_BYTES; ++offset) {
+                const uint8_t bit = (uint8_t)(UINT8_C(1) << (offset % 8u));
+                build_request(padded);
+                packet[offset] = bit;
+                reset_mmio();
+                fill_edges(UINT16_MAX);
+                edge_count = UINT16_MAX;
+                assert(microblossom_service_decode(
+                           (cyt_provider *)1, packet, MICROBLOSSOM_REQUEST_PACKET_BYTES,
+                           edges, MICROBLOSSOM_MAX_CORRECTION_EDGES, &edge_count,
+                           &operations) == 2u);
+                assert_failure_cleared(edge_count);
+                assert(reads == 0u && writes == 0u);
+            }
+        }
+    }
+
     build_request(1u);
     put16(packet + QSHELL_HEADER_BYTES + 40u,
           MICROBLOSSOM_FIRST_VIRTUAL_VERTEX);
@@ -876,14 +951,20 @@ static void test_decode_boundaries(void) {
     build_request(1u);
     fill_edges(UINT16_MAX);
     edge_count = UINT16_MAX;
-    fail_mmio_call = 10u;
+    /* a call inside the singleton decode (which offloading shortens) */
+    fail_mmio_call = EXPECTED_OPERATIONS(10u, 8u);
     next_mmio_result = CYT_PROVIDER_BUS_ERROR;
     assert(microblossom_service_decode(
                (cyt_provider *)1, packet, MICROBLOSSOM_REQUEST_PACKET_BYTES,
                edges, MICROBLOSSOM_MAX_CORRECTION_EDGES, &edge_count,
                &operations) == 3u);
     assert_failure_cleared(edge_count);
+#if defined(MICROBLOSSOM_RUST_DECODER_LINKED)
+    assert(operations == EXPECTED_OPERATIONS(10u, 8u) - PREPARE_CALLS &&
+           mmio_calls == EXPECTED_OPERATIONS(10u, 8u));
+#else
     assert(operations == 10u && mmio_calls == 10u);
+#endif
 #if !defined(MICROBLOSSOM_RUST_DECODER_LINKED)
     assert(reads == 4u && writes == 6u);
 #endif
@@ -902,9 +983,10 @@ static void test_decode_failure_scrubs_every_mmio_exit(void) {
             MICROBLOSSOM_GRAPH_VERTEX_COUNT == 19u ? d3_fault_defects
                                                    : d9_fault_defects;
         const unsigned successful_operations =
-            MICROBLOSSOM_GRAPH_VERTEX_COUNT == 19u ? EXPECTED_OPERATIONS(45u, 40u)
-                                                   : EXPECTED_OPERATIONS(38u, 18u);
-        assert(production_singleton_operations == EXPECTED_OPERATIONS(20u, 15u));
+            (MICROBLOSSOM_GRAPH_VERTEX_COUNT == 19u ? EXPECTED_OPERATIONS(32u, 24u)
+                                                    : EXPECTED_OPERATIONS(25u, 8u)) +
+            PREPARE_CALLS;
+        assert(production_singleton_operations == EXPECTED_OPERATIONS(10u, 5u));
         for (failure_call = 1u; failure_call <= successful_operations;
              ++failure_call) {
             reset_mmio();
@@ -921,7 +1003,9 @@ static void test_decode_failure_scrubs_every_mmio_exit(void) {
                        &operations) ==
                    MICROBLOSSOM_DECODE_ACCELERATOR_FAILURE);
             assert_failure_cleared(edge_count);
-            assert(operations == failure_call);
+            /* A failed preparation counts its own operations; after it, only the decode's. */
+            assert(operations == (failure_call <= PREPARE_CALLS ? failure_call
+                                                                : failure_call - PREPARE_CALLS));
             assert(mmio_calls == failure_call);
         }
     }
@@ -937,7 +1021,7 @@ static void test_decode_failure_scrubs_every_mmio_exit(void) {
                edges, MICROBLOSSOM_MAX_CORRECTION_EDGES, &edge_count,
                &operations) == MICROBLOSSOM_DECODE_ACCELERATOR_INCOMPLETE);
     assert_failure_cleared(edge_count);
-    assert(operations == 4096u && mmio_calls == 4096u);
+    assert(operations == 4096u && mmio_calls == 4096u + PREPARE_CALLS);
 
     {
         static const uint16_t recovered[] = {0u};
@@ -1354,7 +1438,7 @@ static void test_runtime_production_and_error_responses(void) {
     reset_mmio();
     build_request(1u);
 #if defined(MICROBLOSSOM_RUST_DECODER_LINKED)
-    fail_mmio_call = production_singleton_operations - 3u;
+    fail_mmio_call = production_singleton_operations + PREPARE_CALLS;
 #else
     fail_mmio_call = 10u;
 #endif
@@ -1365,7 +1449,7 @@ static void test_runtime_production_and_error_responses(void) {
            MICROBLOSSOM_DECODE_ACCELERATOR_FAILURE);
     assert(mock.sent_edge_count == 0u);
 #if defined(MICROBLOSSOM_RUST_DECODER_LINKED)
-    assert(mmio_calls == production_singleton_operations - 3u);
+    assert(mmio_calls == production_singleton_operations + PREPARE_CALLS);
     assert(mmio_trace[mmio_trace_count - 1u].write);
     assert(mmio_trace[mmio_trace_count - 1u].offset == UINT16_C(0x010));
     assert(mmio_trace[mmio_trace_count - 1u].value == UINT32_C(0x24));
@@ -1378,7 +1462,7 @@ static void test_runtime_production_and_error_responses(void) {
     assert(mock.sent_decode_status == MICROBLOSSOM_DECODE_OK);
     assert(mock.sent_edge_count == 0u);
 #if defined(MICROBLOSSOM_RUST_DECODER_LINKED)
-    assert(get16(sent_packet + QSHELL_HEADER_BYTES + 42u) == 14u);
+    assert(get16(sent_packet + QSHELL_HEADER_BYTES + 42u) == 0u);
 #endif
 }
 

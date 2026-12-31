@@ -774,10 +774,21 @@ let
     "${r5ProviderRoot}/sw/firmware/coprocessor/provider_platform.h"
     "${r5ProviderRoot}/sw/firmware/coprocessor/provider_protocol.h"
     "${r5ProviderRoot}/sw/firmware/coprocessor/provider_transport_r5.c"
+  ]
+  ++ lib.optionals r5ProviderHasResume [
+    "${r5ProviderRoot}/sw/firmware/coprocessor/provider_transport_r5_resume.S"
+    "${r5ProviderRoot}/sw/firmware/coprocessor/provider_transport_r5_resume.h"
   ];
 
   # Provider firmware source for the R5 service firmware.
   r5ProviderRoot = coyote;
+
+  # The provider's recovery of reads failed closed across a transport-epoch step (a host
+  # bind), where the provider source has it: the firmware is built with
+  # PROVIDER_RESUME_EPOCH_SLVERR=1 (src/cpu/r5-service/Makefile).
+  r5ProviderHasResume = builtins.pathExists (
+    r5ProviderRoot + "/sw/firmware/coprocessor/provider_transport_r5_resume.S"
+  );
 
   # Packets move by the provider's PL mover; no transport flags.
   r5ProviderFlags = "";
@@ -878,7 +889,8 @@ let
         ++ lib.optionals (rustService != null) [
           "RUST_SERVICE_ARCHIVE=rust-service/libmicroblossom_r5_service.a"
         ]
-        ++ lib.optional definition.rpuDirect "RPU_DIRECT=1";
+        ++ lib.optional definition.rpuDirect "RPU_DIRECT=1"
+        ++ lib.optional r5ProviderHasResume "PROVIDER_RESUME_EPOCH_SLVERR=1";
         # The Arm R5 toolchain wrappers run inside the site's Xilinx shell.
         extraAttrs = {
           FPGA_NIX_XILINX_SHELL = "${doctor.xilinxShell}/bin/xilinx-shell";
