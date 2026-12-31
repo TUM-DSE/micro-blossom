@@ -67,35 +67,7 @@ let
       doCheck = false;
     });
 
-  treefmtEval =
-    system:
-    treefmt-nix.lib.evalModule (import nixpkgs { inherit system; }) {
-      projectRootFile = "flake.nix";
-      programs.nixfmt.enable = true;
-      programs.rustfmt = {
-        enable = true;
-        edition = "2021";
-      };
-      settings.formatter.nixfmt.includes = [ "*.nix" ];
-      settings.formatter.rustfmt.includes = nixpkgs.lib.mkForce [
-        "src/cpu/blossom/src/bin/generate_nix_d3_fixture.rs"
-        "src/cpu/blossom/src/bin/generate_nix_fixture.rs"
-        "src/cpu/blossom/src/bin/microblossom_a72_mmio_bridge.rs"
-        "src/cpu/blossom/src/bin/microblossom_a72_reference.rs"
-        "src/cpu/blossom/src/bin/microblossom_graph_from_initializer.rs"
-        "src/cpu/blossom/src/bin/microblossom_qshell_bench_decode.rs"
-        "src/cpu/blossom/src/bin/microblossom_d3_qshell_coyote.rs"
-        "src/cpu/blossom/src/dual_module_qshell.rs"
-        "src/cpu/blossom/src/util.rs"
-        "src/cpu/blossom/tests/nix_d3_golden.rs"
-        "src/cpu/blossom/tests/nix_d3_qshell_golden.rs"
-        "src/cpu/blossom/tests/sim_max_growable_pipeline_latency.rs"
-        "src/cpu/a72/src/*.rs"
-        "src/cpu/embedded/build.rs"
-        "src/cpu/r5-service-rust/**/*.rs"
-        "src/qshell/**/*.rs"
-      ];
-    };
+  treefmtEval = system: treefmt-nix.lib.evalModule (import nixpkgs { inherit system; }) ./treefmt.nix;
 in
 {
   inherit

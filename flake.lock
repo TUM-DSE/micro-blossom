@@ -3150,17 +3150,16 @@
       "locked": {
         "lastModified": 1798539096,
         "narHash": "sha256-+QsvpHIYjupfZYSRBUqUoGu81GfQvyzH7K0IfUo3lK4=",
-        "ref": "fix/r5-rf-shell-c2h-length-mty",
+        "owner": "TUM-DSE",
+        "repo": "QShell",
         "rev": "3f63bd1895e5a2ac441f0a9debc63e1a37a93552",
-        "revCount": 376,
-        "type": "git",
-        "url": "ssh://git@github.com/TUM-DSE/QShell.git"
+        "type": "github"
       },
       "original": {
-        "ref": "fix/r5-rf-shell-c2h-length-mty",
+        "owner": "TUM-DSE",
+        "repo": "QShell",
         "rev": "3f63bd1895e5a2ac441f0a9debc63e1a37a93552",
-        "type": "git",
-        "url": "ssh://git@github.com/TUM-DSE/QShell.git"
+        "type": "github"
       }
     },
     "qshell-tests": {
