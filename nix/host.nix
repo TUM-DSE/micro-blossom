@@ -68,7 +68,8 @@ let
 
       export HOME="$TMPDIR/home"
       export COURSIER_CACHE="$out/coursier"
-      export SBT_OPTS="-Dsbt.global.base=$out/global -Dsbt.boot.directory=$out/boot -Dsbt.ivy.home=$out/ivy -Dsbt.coursier.home=$out/coursier"
+      export SBT_OPTS="-Dsbt.global.base=$out/global -Dsbt.boot.directory=$out/boot"
+      SBT_OPTS+=" -Dsbt.ivy.home=$out/ivy -Dsbt.coursier.home=$out/coursier"
       mkdir -p "$HOME" "$out/coursier" "$out/global" "$out/boot" "$out/ivy"
 
       # Compiling once in the fixed-output dependency fetch is required
@@ -108,7 +109,9 @@ let
       chmod -R u+w "$cache"
       export COURSIER_CACHE="$cache/coursier"
       export COURSIER_MODE=offline
-      export SBT_OPTS="-Dsbt.offline=true -Dsbt.global.base=$cache/global -Dsbt.boot.directory=$cache/boot -Dsbt.ivy.home=$cache/ivy -Dsbt.coursier.home=$cache/coursier"
+      export SBT_OPTS="-Dsbt.offline=true -Dsbt.global.base=$cache/global"
+      SBT_OPTS+=" -Dsbt.boot.directory=$cache/boot -Dsbt.ivy.home=$cache/ivy"
+      SBT_OPTS+=" -Dsbt.coursier.home=$cache/coursier"
       mkdir -p "$HOME"
 
       sbt -batch assembly
@@ -154,7 +157,11 @@ let
     protocolCommonArgs
     // {
       cargoArtifacts = protocolCargoArtifacts;
-      buildPhaseCargoCommand = "cargo build --profile release --locked --bin microblossom_d3_coprocessor --bin microblossom_coprocessor && cargo test --profile release --locked --no-run";
+      buildPhaseCargoCommand = lib.concatStringsSep " " [
+        "cargo build --profile release --locked"
+        "--bin microblossom_d3_coprocessor --bin microblossom_coprocessor"
+        "&& cargo test --profile release --locked --no-run"
+      ];
       doCheck = true;
       checkPhaseCargoCommand = "cargo test --profile release --locked";
       doInstallCargoArtifacts = false;
@@ -202,7 +209,12 @@ let
     }
   );
 
-  baseHostCargoExtraArgs = "--locked --bin micro_blossom --bin generate_nix_d3_fixture --bin generate_nix_fixture";
+  baseHostCargoExtraArgs = lib.concatStringsSep " " [
+    "--locked"
+    "--bin micro_blossom"
+    "--bin generate_nix_d3_fixture"
+    "--bin generate_nix_fixture"
+  ];
 
   hostCargoExtraArgs = "${baseHostCargoExtraArgs} --bin microblossom_d3_qshell_coyote";
 

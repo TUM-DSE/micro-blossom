@@ -86,7 +86,10 @@ let
 
   circuitD9GraphEntry = graphMatrix."circuit-level-d9";
 
-  circuitD9QshellU280IntegratedPname = "microblossom-circuit-level-d9-qshell-u280-integrated-strict";
+  circuitD9QshellU280IntegratedPname = lib.concatStringsSep "-" [
+    "microblossom-circuit-level-d9"
+    "qshell-u280-integrated-strict"
+  ];
 
   circuitD9QshellU280IntegratedAppCmakeFlags = [
     "-DQSHELL_APPLICATION_SOURCE_DIRS:STRING=src/app/microblossom"
@@ -260,7 +263,8 @@ let
         hw_source=${entry.hwSource}
         graph_id="$(jq -er '.graphSha256' "$hw_source/core-manifest.json")"
         test "$graph_id" = ${entry.spec.graphSha256}
-        graph_id_le="$(python3 -c 'import sys; print(bytes.fromhex(sys.argv[1])[::-1].hex())' "$graph_id")"
+        graph_id_le="$(python3 -c 'import sys; print(bytes.fromhex(sys.argv[1])[::-1].hex())' \
+          "$graph_id")"
         cp ${tclTemplate} "$TMPDIR/capacity.tcl"
         substituteInPlace "$TMPDIR/capacity.tcl" \
           --replace-fail '@OOC_TOP@' ${oocTop}
@@ -291,7 +295,24 @@ let
           --argjson vertexCount ${toString entry.spec.vertexNum} \
           --argjson edgeCount ${toString entry.spec.edgeNum} \
           --argjson virtualVertexCount ${toString entry.spec.virtualVertexNum} \
-          '{schemaVersion:1,category:$category,top:$top,part:$part,graphSha256:$graphSha256,codeDistance:$codeDistance,physicalErrorRate:$physicalErrorRate,vertexCount:$vertexCount,edgeCount:$edgeCount,virtualVertexCount:$virtualVertexCount,implementationStages:["out-of-context synthesis"],shellGateBypassed:false,packageAccepted:false,timingQualified:false,bitstreamProduced:false,hardwareUsed:false}' \
+          '{
+            schemaVersion:1,
+            category:$category,
+            top:$top,
+            part:$part,
+            graphSha256:$graphSha256,
+            codeDistance:$codeDistance,
+            physicalErrorRate:$physicalErrorRate,
+            vertexCount:$vertexCount,
+            edgeCount:$edgeCount,
+            virtualVertexCount:$virtualVertexCount,
+            implementationStages:["out-of-context synthesis"],
+            shellGateBypassed:false,
+            packageAccepted:false,
+            timingQualified:false,
+            bitstreamProduced:false,
+            hardwareUsed:false
+          }' \
           > "$TMPDIR/run/capacity-evidence.json"
         mkdir -p "$out"
         cp -R "$TMPDIR/run/." "$out/"
@@ -304,7 +325,10 @@ let
         microblossomPhysicalAcceptance = false;
       };
       meta = {
-        description = "Diagnostic out-of-context MicroBlossom d15 V80 application capacity synthesis; not accepted package evidence";
+        description = lib.concatStrings [
+          "Diagnostic out-of-context MicroBlossom d15 V80 application capacity synthesis;"
+          " not accepted package evidence"
+        ];
         platforms = [ "x86_64-linux" ];
       };
     };

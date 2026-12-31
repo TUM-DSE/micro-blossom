@@ -77,7 +77,10 @@ let
       runHook postInstall
     '';
     meta = {
-      description = "QShell service and route configuration for a MicroBlossom co-processor decoder";
+      description = lib.concatStrings [
+        "QShell service and route configuration"
+        " for a MicroBlossom co-processor decoder"
+      ];
       license = lib.licenses.mit;
       platforms = systems;
       mainProgram = "microblossom-qshell-route-config";
@@ -117,7 +120,8 @@ let
       text = ''
         repo_root="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
         export XDB_ROOT="''${XDB_ROOT:-$repo_root/.xdb}"
-        export XDB_SIM_WORKSPACE="''${XDB_SIM_WORKSPACE:-$repo_root/.build/xdb-microblossom-${board}}"
+        : "''${XDB_SIM_WORKSPACE:=$repo_root/.build/xdb-microblossom-${board}}"
+        export XDB_SIM_WORKSPACE
         export XDB_SIM_SESSION="''${XDB_SIM_SESSION:-microblossom-${board}}"
         exec ${qshellXdb}/bin/qshell-xdb-${board} "$@"
       '';

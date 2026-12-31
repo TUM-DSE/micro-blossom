@@ -29,7 +29,7 @@ let
 
   qshellContractSource = qshellLib.qshellContractSource;
 
-  qshellAbiSpec = builtins.fromJSON (builtins.readFile "${qshellContractSource}/abi/qshell-abi.json");
+  qshellAbiSpec = lib.importJSON "${qshellContractSource}/abi/qshell-abi.json";
 
   qshellHostPackage = qshell.packages.${system}.qshell-host.overrideAttrs {
     COYOTE_ROOT = inputs.host-coyote;

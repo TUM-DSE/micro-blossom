@@ -37,7 +37,10 @@ let
         pkgs.stdenv.cc
         verilator_5_014
       ];
-      buildPhaseCargoCommand = "cargo test --profile release --locked --test nix_d3_golden --no-run";
+      buildPhaseCargoCommand = lib.concatStringsSep " " [
+        "cargo test --profile release --locked"
+        "--test nix_d3_golden --no-run"
+      ];
       doCheck = true;
       checkPhaseCargoCommand = ''
         export JAVA=${pkgs.jdk11}/bin/java
@@ -77,12 +80,16 @@ let
         pkgs.stdenv.cc
         verilator_5_014
       ];
-      buildPhaseCargoCommand = "cargo test --profile release --locked --test sim_max_growable_pipeline_latency --no-run";
+      buildPhaseCargoCommand = lib.concatStringsSep " " [
+        "cargo test --profile release --locked"
+        "--test sim_max_growable_pipeline_latency --no-run"
+      ];
       doCheck = true;
       checkPhaseCargoCommand = ''
         export JAVA=${pkgs.jdk11}/bin/java
         export MICROBLOSSOM_SCALA_JAR=${microblossomScala}/share/java/microblossom.jar
-        export MICROBLOSSOM_SIM_GRAPH=${d3Fixture}/share/microblossom/fixtures/code-capacity-repetition-d3-v1/graph.json
+        d3_fixtures=${d3Fixture}/share/microblossom/fixtures
+        export MICROBLOSSOM_SIM_GRAPH=$d3_fixtures/code-capacity-repetition-d3-v1/graph.json
         export MICROBLOSSOM_SIM_WORKDIR="$TMPDIR/sim"
         export MICROBLOSSOM_JAVA_HEAP=4G
         mkdir -p "$MICROBLOSSOM_SIM_WORKDIR"
@@ -118,7 +125,10 @@ let
         pkgs.stdenv.cc
         verilator_5_014
       ];
-      buildPhaseCargoCommand = "cargo test --profile release --locked --test nix_d3_qshell_golden --no-run";
+      buildPhaseCargoCommand = lib.concatStringsSep " " [
+        "cargo test --profile release --locked"
+        "--test nix_d3_qshell_golden --no-run"
+      ];
       doCheck = true;
       checkPhaseCargoCommand = ''
         export JAVA=${pkgs.jdk11}/bin/java
@@ -170,7 +180,8 @@ let
         test "$graph_sha256" = "$(jq -er '.expectedGraph.sha256' "$fixture/config.json")"
         test "$vertex_num" = "$(jq -er '.expectedGraph.vertexNum' "$fixture/config.json")"
         test "$edge_num" = "$(jq -er '.expectedGraph.edgeNum' "$fixture/config.json")"
-        test "$virtual_vertex_num" = "$(jq -er '.expectedGraph.virtualVertexNum' "$fixture/config.json")"
+        test "$virtual_vertex_num" = \
+          "$(jq -er '.expectedGraph.virtualVertexNum' "$fixture/config.json")"
 
         smoke_left="$(jq -er '.smoke.edge.left' "$fixture/config.json")"
         smoke_virtual="$(jq -er '.smoke.edge.virtual' "$fixture/config.json")"
@@ -291,17 +302,19 @@ let
           "$core/microblossom_schema.svh"
         cp ${../src/qshell/README.md} "$core/protocol.md"
 
+        sha() { sha256sum "$1" | cut -d' ' -f1; }
+        timing_xdc=${../src/qshell/app/src/microblossom/microblossom_qshell_timing.xdc}
         jq -n \
           --arg graphSha256 "$(jq -er '.graphSha256' "$src/rtl-manifest.json")" \
-          --arg acceleratorRtlSha256 "$(sha256sum "$core/MicroBlossomBus.v" | cut -d' ' -f1)" \
-          --arg frontendSha256 "$(sha256sum "$core/microblossom_qshell_frontend.sv" | cut -d' ' -f1)" \
-          --arg coreSha256 "$(sha256sum "$core/microblossom_qshell_core.sv" | cut -d' ' -f1)" \
-          --arg clockDividerSha256 "$(sha256sum "$core/microblossom_qshell_clock_div2.sv" | cut -d' ' -f1)" \
-          --arg timingConstraintsSha256 "$(sha256sum ${../src/qshell/app/src/microblossom/microblossom_qshell_timing.xdc} | cut -d' ' -f1)" \
-          --arg envelopeSha256 "$(sha256sum "$core/microblossom_qshell_envelope.sv" | cut -d' ' -f1)" \
-          --arg applicationSha256 "$(sha256sum "$core/microblossom_qshell_application.sv" | cut -d' ' -f1)" \
-          --arg qshellAbiSha256 "$(sha256sum "$core/qshell_abi_generated.svh" | cut -d' ' -f1)" \
-          --arg microblossomSchemaSha256 "$(sha256sum "$core/microblossom_schema.svh" | cut -d' ' -f1)" \
+          --arg acceleratorRtlSha256 "$(sha "$core/MicroBlossomBus.v")" \
+          --arg frontendSha256 "$(sha "$core/microblossom_qshell_frontend.sv")" \
+          --arg coreSha256 "$(sha "$core/microblossom_qshell_core.sv")" \
+          --arg clockDividerSha256 "$(sha "$core/microblossom_qshell_clock_div2.sv")" \
+          --arg timingConstraintsSha256 "$(sha "$timing_xdc")" \
+          --arg envelopeSha256 "$(sha "$core/microblossom_qshell_envelope.sv")" \
+          --arg applicationSha256 "$(sha "$core/microblossom_qshell_application.sv")" \
+          --arg qshellAbiSha256 "$(sha "$core/qshell_abi_generated.svh")" \
+          --arg microblossomSchemaSha256 "$(sha "$core/microblossom_schema.svh")" \
           --arg qshellRevision '${qshell.rev}' \
           '{
             schemaVersion: 1,
@@ -363,29 +376,33 @@ let
     cp "$core/core-manifest.json" "$out/"
   '';
 
-  d3QshellSimulationHwSource = pkgs.runCommand "microblossom-d3-qshell-simulation-hw-source-v1" { } ''
-    cp -R ${qshellLib.qshellShellHwSource}/. "$out"
-    chmod -R u+w "$out"
-    rm -rf "$out/src/app/service"
-    mkdir -p "$out/src/app/microblossom"
-    cp -R ${d3QshellAppHwSource}/src/microblossom/. \
-      "$out/src/app/microblossom/"
-    vfpga="$out/src/app/microblossom/vfpga_top.svh"
-    mv "$vfpga" "$vfpga.body"
-    printf '`define MICROBLOSSOM_SIM_CLOCK_DIVIDER\n' > "$vfpga"
-    for source in \
-      MicroBlossomBus.v \
-      microblossom_qshell_frontend.sv \
-      microblossom_qshell_core.sv \
-      microblossom_qshell_clock_div2.sv \
-      microblossom_qshell_envelope.sv \
-      microblossom_qshell_application.sv; do
-      printf '`include "hdl/%s"\n' "$source" >> "$vfpga"
-    done
-    cat "$vfpga.body" >> "$vfpga"
-    rm "$vfpga.body"
-    cp ${d3QshellAppHwSource}/core-manifest.json "$out/"
-  '';
+  d3QshellSimulationHwSource =
+    let
+      name = "microblossom-d3-qshell-simulation-hw-source-v1";
+    in
+    pkgs.runCommand name { } ''
+      cp -R ${qshellLib.qshellShellHwSource}/. "$out"
+      chmod -R u+w "$out"
+      rm -rf "$out/src/app/service"
+      mkdir -p "$out/src/app/microblossom"
+      cp -R ${d3QshellAppHwSource}/src/microblossom/. \
+        "$out/src/app/microblossom/"
+      vfpga="$out/src/app/microblossom/vfpga_top.svh"
+      mv "$vfpga" "$vfpga.body"
+      printf '`define MICROBLOSSOM_SIM_CLOCK_DIVIDER\n' > "$vfpga"
+      for source in \
+        MicroBlossomBus.v \
+        microblossom_qshell_frontend.sv \
+        microblossom_qshell_core.sv \
+        microblossom_qshell_clock_div2.sv \
+        microblossom_qshell_envelope.sv \
+        microblossom_qshell_application.sv; do
+        printf '`include "hdl/%s"\n' "$source" >> "$vfpga"
+      done
+      cat "$vfpga.body" >> "$vfpga"
+      rm "$vfpga.body"
+      cp ${d3QshellAppHwSource}/core-manifest.json "$out/"
+    '';
 
   d3QshellSimulationPackages = coyoteNix.lib.mkCoyoteBoardPackages {
     inherit pkgs xilinxShareRoot;
