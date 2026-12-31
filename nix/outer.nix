@@ -32,13 +32,13 @@ let
 
   v80R5CoyoteNixRevision = qshell.inputs.coyote-nix.rev;
 
-  acceptedR5QshellRevision = inputs.qshell-r5-accepted.rev;
+  acceptedR5QshellRevision = qshell.rev;
 
-  acceptedR5CoyoteRevision = inputs.qshell-r5-accepted.inputs.coyote.rev;
+  acceptedR5CoyoteRevision = qshell.inputs.coyote.rev;
 
-  acceptedR5CoyoteNixRevision = inputs.qshell-r5-accepted.inputs.coyote-nix.rev;
+  acceptedR5CoyoteNixRevision = qshell.inputs.coyote-nix.rev;
 
-  acceptedR5DoctorRevision = inputs.qshell-r5-accepted.inputs.doctor-cluster-xilinx.rev;
+  acceptedR5DoctorRevision = qshell.inputs.doctor-cluster-xilinx.rev;
 
   acceptedR5ShellCompatibilityId = null;
 

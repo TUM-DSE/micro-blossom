@@ -203,7 +203,7 @@ let
         done
         cc -std=c11 -Wall -Wextra -Werror $identity_flags \
           ${decoderFlags} \
-          -I${inputs.coyote-r5-service-provider}/sw/firmware/coprocessor \
+          -I${coyote}/sw/firmware/coprocessor \
           -I${service.source} \
           -I${contractRoot} \
           ${service.source}/service.c ${service.source}/service_test.c \

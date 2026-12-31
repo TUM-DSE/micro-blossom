@@ -754,8 +754,8 @@ let
     "${r5ProviderRoot}/sw/firmware/coprocessor/provider_transport_r5.c"
   ];
 
-  # Provider firmware source for the R5 service firmware (firmware-only input).
-  r5ProviderRoot = inputs.coyote-r5-service-provider;
+  # Provider firmware source for the R5 service firmware.
+  r5ProviderRoot = coyote;
 
   # Packets move by the provider's PL mover; no transport flags.
   r5ProviderFlags = "";
@@ -987,7 +987,7 @@ let
           -DMICROBLOSSOM_RUST_SOFTWARE_ACCELERATOR_LINKED=1 \
           -DMICROBLOSSOM_SERVICE_MODEL=1 -DMICROBLOSSOM_WINDOW_SERVICE=1 \
           -I${r5RustServices.${name}}/include \
-          -I${inputs.coyote-r5-service-provider}/sw/firmware/coprocessor \
+          -I${coyote}/sw/firmware/coprocessor \
           -I${entry.source} \
           ${entry.source}/service.c ${entry.source}/window_peer.c \
           ${r5RustServiceModelLibraries.${name}}/lib/libmicroblossom_r5_service.a \

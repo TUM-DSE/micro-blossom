@@ -31,9 +31,7 @@ let
 
   qshellAbiSpec = builtins.fromJSON (builtins.readFile "${qshellContractSource}/abi/qshell-abi.json");
 
-  qshellHostPackage = qshell.packages.${system}.qshell-host.overrideAttrs {
-    COYOTE_ROOT = inputs.host-coyote;
-  };
+  qshellHostPackage = qshell.packages.${system}.qshell-host;
 
   qshellU280Shell = qshell.packages.${system}.qshell-u280-shell;
 
@@ -43,7 +41,7 @@ let
   qshellV80CoprocessorResidualForwardingShell =
     qshell.packages.${system}.qshell-v80-coprocessor-residual-forwarding-shell;
 
-  acceptedR5Qshell = inputs."qshell-r5-accepted";
+  acceptedR5Qshell = qshell;
 
   acceptedR5Coyote = acceptedR5Qshell.inputs.coyote;
 

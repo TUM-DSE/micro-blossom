@@ -2,7 +2,7 @@
 q:
 let
   inherit (q)
-    inputs
+    qshell
     self
     system
     ;
@@ -17,7 +17,7 @@ let
     self.packages.${system}.microblossom-a72-lattice-surgery-layer-fusion-pipelined-max-growable-vfpga-source.accelerator;
   latticeSurgeryLayerFusionPipelinedLoop =
     self.packages.${system}.microblossom-a72-lattice-surgery-layer-fusion-pipelined-loop-vfpga-source.accelerator;
-  mkExample = inputs.qshell-tests.lib.${system}.mkExample;
+  mkExample = qshell.lib.${system}.mkExample;
   a72LayerFusion = latticeSurgeryLayerFusion.coyoteApplicationDirectControl;
   r5D9 = self.packages.${system}.microblossom-circuit-level-d9-v80-r5-app;
 in
