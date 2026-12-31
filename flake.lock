@@ -997,11 +997,11 @@
         "xdb": "xdb"
       },
       "locked": {
-        "lastModified": 1798725471,
-        "narHash": "sha256-iMMrLrwH0adSXaKIIh6D1Hu6wozeAdUjtRSuau4B0KM=",
+        "lastModified": 1798726546,
+        "narHash": "sha256-nTqeIT0Udd+7tzYOWNRPAwoMVdIS+2RSK8j3/jom5SU=",
         "owner": "TUM-DSE",
         "repo": "QShell",
-        "rev": "4c3fc05b873869a12057e2fcc1c54a3a3922ea93",
+        "rev": "44e800f0856f3dfddce30e91ddb3b895d6114b0a",
         "type": "github"
       },
       "original": {
