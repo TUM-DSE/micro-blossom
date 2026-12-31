@@ -19,7 +19,6 @@ let
     qshellAbiSpec
     qshellLib
     rustToolchain
-    self
     systems
     verilator_5_014
     xilinxShareRoot
@@ -199,7 +198,6 @@ let
         jq -n \
           --slurpfile config "$fixture/config.json" \
           --arg graphSha256 "$graph_sha256" \
-          --arg sourceRevision '${self.rev or "dirty"}' \
           --arg rustToolchain 'nightly-2023-11-16' \
           --argjson vertexNum "$vertex_num" \
           --argjson edgeNum "$edge_num" \
@@ -215,7 +213,6 @@ let
               virtualVertexNum: $virtualVertexNum
             },
             provenance: {
-              microblossomRevision: $sourceRevision,
               rustToolchain: $rustToolchain
             }
           }' > "$fixture/manifest.json"
