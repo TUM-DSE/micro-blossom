@@ -2,8 +2,8 @@
 q:
 let
   inherit (q)
-    inputs
     lib
+    qshell
     self
     system
     ;
@@ -18,7 +18,7 @@ let
   latticeSurgeryLayerFusionRegisteredBroadcast = layerFusion "-registered-broadcast";
   latticeSurgeryLayerFusionPipelinedMaxGrowable = layerFusion "-pipelined-max-growable";
   latticeSurgeryLayerFusionPipelinedLoop = layerFusion "-pipelined-loop";
-  mkExample = inputs.qshell-tests.lib.${system}.mkExample;
+  mkExample = qshell.lib.${system}.mkExample;
   a72LayerFusion = latticeSurgeryLayerFusion.coyoteApplicationDirectControl;
   r5D9 = self.packages.${system}.microblossom-circuit-level-d9-v80-r5-app;
 in
