@@ -2,21 +2,22 @@
 q:
 let
   inherit (q)
+    lib
     qshell
     self
     system
     ;
 
+  packages = self.packages.${system};
+  # The accelerator of the package microblossom-a72-<name>-vfpga-source.
+  a72Accelerator = name: packages."microblossom-a72-${name}-vfpga-source".accelerator;
+  layerFusion = variant: a72Accelerator "lattice-surgery-layer-fusion${variant}";
   defaultAccelerator = self.packages.${system}.microblossom-a72-vfpga-source.accelerator;
-  latticeSurgery = self.packages.${system}.microblossom-a72-lattice-surgery-vfpga-source.accelerator;
-  latticeSurgeryLayerFusion =
-    self.packages.${system}.microblossom-a72-lattice-surgery-layer-fusion-vfpga-source.accelerator;
-  latticeSurgeryLayerFusionRegisteredBroadcast =
-    self.packages.${system}.microblossom-a72-lattice-surgery-layer-fusion-registered-broadcast-vfpga-source.accelerator;
-  latticeSurgeryLayerFusionPipelinedMaxGrowable =
-    self.packages.${system}.microblossom-a72-lattice-surgery-layer-fusion-pipelined-max-growable-vfpga-source.accelerator;
-  latticeSurgeryLayerFusionPipelinedLoop =
-    self.packages.${system}.microblossom-a72-lattice-surgery-layer-fusion-pipelined-loop-vfpga-source.accelerator;
+  latticeSurgery = a72Accelerator "lattice-surgery";
+  latticeSurgeryLayerFusion = layerFusion "";
+  latticeSurgeryLayerFusionRegisteredBroadcast = layerFusion "-registered-broadcast";
+  latticeSurgeryLayerFusionPipelinedMaxGrowable = layerFusion "-pipelined-max-growable";
+  latticeSurgeryLayerFusionPipelinedLoop = layerFusion "-pipelined-loop";
   mkExample = qshell.lib.${system}.mkExample;
   a72LayerFusion = latticeSurgeryLayerFusion.coyoteApplicationDirectControl;
   r5D9 = self.packages.${system}.microblossom-circuit-level-d9-v80-r5-app;
@@ -26,7 +27,10 @@ in
   examples = {
     a72-layer-fusion = mkExample {
       name = "a72-layer-fusion";
-      description = "Lattice-surgery MicroBlossom with layer fusion, controlled by the V80 A72 through the direct window";
+      description = lib.concatStrings [
+        "Lattice-surgery MicroBlossom with layer fusion,"
+        " controlled by the V80 A72 through the direct window"
+      ];
       images.image = a72LayerFusion.hw;
       extras.boot-image = a72LayerFusion.bootImage;
     };

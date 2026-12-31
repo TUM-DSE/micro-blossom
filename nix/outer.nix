@@ -18,7 +18,15 @@ let
 
   # Deployment manifests require an immutable, clean implementation revision.
   implementationRevision =
-    self.rev or (throw "R5 deployment bundles require a clean committed MicroBlossom source revision");
+    let
+      unclean = throw (
+        builtins.concatStringsSep " " [
+          "R5 deployment bundles require a clean committed"
+          "MicroBlossom source revision"
+        ]
+      );
+    in
+    self.rev or unclean;
 
   # Synthetic bundle tests use the template's fixture revision, never deployment provenance.
   bundleTestRevision =
@@ -50,7 +58,9 @@ let
 
   acceptedCircuitD9RtlSha256 = "88a5528729eda1f6eae3f27fb89671d39672fcfbe9d697bae1bffb00e95fff4b";
 
-  acceptedCircuitD9ClockDividerSha256 = "efffb5165a68b4d3fb10b7c62629e86921faf45122ccc33321d60c638db548c3";
+  acceptedCircuitD9ClockDividerSha256 =
+    # microblossom_qshell_clock_div2.sv
+    "efffb5165a68b4d3fb10b7c62629e86921faf45122ccc33321d60c638db548c3";
 
   mkVerilator_5_014 =
     pkgs:
@@ -67,7 +77,12 @@ let
       doCheck = false;
     });
 
-  treefmtEval = system: treefmt-nix.lib.evalModule (import nixpkgs { inherit system; }) ./treefmt.nix;
+  treefmtEval =
+    system:
+    let
+      pkgs = import nixpkgs { inherit system; };
+    in
+    treefmt-nix.lib.evalModule pkgs ./treefmt.nix;
 in
 {
   inherit

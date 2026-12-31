@@ -220,7 +220,8 @@ let
           '/load_apps(/i set(EN_TIMING_CHECK 0)' \
           "$out/CMakeLists.txt"
         ${pkgs.jq}/bin/jq \
-          --argjson physicalApplication '${builtins.unsafeDiscardStringContext (builtins.toJSON circuitD9R5PhysicalContract)}' \
+          --argjson physicalApplication \
+            '${builtins.unsafeDiscardStringContext (builtins.toJSON circuitD9R5PhysicalContract)}' \
           '. + {
             coprocessor: {
               logicalPort: 0,
@@ -347,7 +348,8 @@ let
       }
       ''
         mkdir -p "$out/metadata" "$out/packages"
-        PYTHONPATH=${../src/qshell/host}:$PYTHONPATH python3 ${../src/qshell/tools/build_coprocessor_bundle.py} \
+        PYTHONPATH=${../src/qshell/host}:$PYTHONPATH \
+          python3 ${../src/qshell/tools/build_coprocessor_bundle.py} \
           --template ${coprocessorContractTemplate} \
           --graph-contract ${legacyR5FirmwareEntry.contractRoot}/graph-service-contract.json \
           --schema ${qshellContractSource}/contracts/decoder-contract.schema.json \
@@ -437,6 +439,12 @@ let
           table = builtins.fromJSON (builtins.readFile spec.windowTable);
         in
         8 + 8 * table.bitmap_words;
+      windowPayloadArgs = lib.optionalString service.windowService (
+        lib.concatStringsSep " " [
+          "--window-request-payload-bytes"
+          (toString windowRequestPayloadBytes)
+        ]
+      );
       baseHwSource = graphEntry.hwSource;
       hwSource = pkgs.runCommand "${outputPrefix}-qshell-coprocessor-app-hw-source" { } ''
         cp -R ${baseHwSource}/. "$out"
@@ -519,7 +527,8 @@ let
           }
           ''
             mkdir -p "$out/metadata" "$out/packages"
-            PYTHONPATH=${../src/qshell/host}:$PYTHONPATH python3 ${../src/qshell/tools/build_coprocessor_bundle.py} \
+            PYTHONPATH=${../src/qshell/host}:$PYTHONPATH \
+              python3 ${../src/qshell/tools/build_coprocessor_bundle.py} \
               --template ${coprocessorContractTemplate} \
               --graph-contract ${service.contractRoot}/graph-service-contract.json \
               --schema ${qshellContractSource}/contracts/decoder-contract.schema.json \
@@ -531,7 +540,7 @@ let
               --qshell-revision ${v80R5QshellRevision} \
               --coyote-revision ${v80R5CoyoteRevision} \
               --coyote-nix-revision ${v80R5CoyoteNixRevision} \
-              --implementation-revision ${implementationRevision} ${lib.optionalString service.windowService "--window-request-payload-bytes ${toString windowRequestPayloadBytes}"}
+              --implementation-revision ${implementationRevision} ${windowPayloadArgs}
             ln -s ${application} "$out/packages/application"
             ln -s ${shellPackage} "$out/packages/shell"
             ln -s ${service.firmware} "$out/packages/firmware"
@@ -626,6 +635,8 @@ let
       accelerator = graphEntry.accelerator or defaultGraphAccelerator;
       timing = graphTimingFor spec accelerator;
       isD3 = spec.id == "circuit-level-d3";
+      cosimGraph = "${graphEntry.fixture}/share/microblossom/fixtures/${spec.id}-v1/graph.json";
+      cosimRtl = "${graphEntry.rtl}/share/microblossom/rtl/${spec.id}-v1/MicroBlossomBus.v";
       cosimConfig = {
         inherit (timing) broadcastDelay convergecastDelay maxGrowablePipelineLatency;
         injectRegisters = timing.injectedRegisters;
@@ -667,8 +678,8 @@ let
         export MICROBLOSSOM_SIM_WORKDIR="$TMPDIR/sim"
         export MICROBLOSSOM_JAVA_HEAP=16G
         export NO_WAVEFORM=1 NO_DEBUGGER_FILES=1
-        export MICROBLOSSOM_R5_COSIM_GRAPH=${graphEntry.fixture}/share/microblossom/fixtures/${spec.id}-v1/graph.json
-        export MICROBLOSSOM_R5_COSIM_RTL=${graphEntry.rtl}/share/microblossom/rtl/${spec.id}-v1/MicroBlossomBus.v
+        export MICROBLOSSOM_R5_COSIM_GRAPH=${cosimGraph}
+        export MICROBLOSSOM_R5_COSIM_RTL=${cosimRtl}
         export MICROBLOSSOM_R5_COSIM_CONFIG='${builtins.toJSON cosimConfig}'
         export MICROBLOSSOM_R5_COSIM_CASES=${if isD3 then "1000" else "300"}
         export MICROBLOSSOM_R5_COSIM_RATE=${if isD3 then "0.03" else "0.003"}
