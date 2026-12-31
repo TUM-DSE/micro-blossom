@@ -514,8 +514,6 @@ struct ServiceWorkspace {
     materializer: MaterializerWorkspace,
     defects: [u16; graph::MAX_DEFECTS],
     matching: [MatchingEndpoint; graph::MAX_DEFECTS],
-    #[cfg(feature = "offloading")]
-    completion: CompletionWorkspace,
     /// The accelerator's weight width for this graph, fixed for the image: computed once at init.
     expected_weight_bits: u8,
     /// The accelerator (aperture key) that was verified and left reset, if any. A decode

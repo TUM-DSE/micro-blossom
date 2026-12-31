@@ -1349,7 +1349,7 @@ static size_t build_window_response_in_place(uint8_t *record, const struct windo
 
 size_t microblossom_window_service_respond(cyt_provider *provider, uint8_t *record,
                                            size_t length, uint16_t *status) {
-    struct window_result window;
+    struct window_result window = {.generation = 0u};
     uint16_t edge_count = 0u;
     uint16_t operations = 0u;
     *status = decode_window_request(provider, record, length, correction_edges, &edge_count,

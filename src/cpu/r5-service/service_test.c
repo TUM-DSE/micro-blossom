@@ -518,14 +518,6 @@ static uint16_t production_singleton_operations;
 #define EXPECTED_OPERATIONS(plain, offloading) (plain)
 #endif
 
-/* An offloading accelerator matches isolated pairs itself, so the decoder
- * needs fewer MMIO operations for the same syndrome. */
-#if defined(MICROBLOSSOM_OFFLOADING)
-#define EXPECTED_OPERATIONS(plain, offloading) (offloading)
-#else
-#define EXPECTED_OPERATIONS(plain, offloading) (plain)
-#endif
-
 static void assert_success_trace(uint16_t operations, uint16_t expected_operations) {
     static const uint16_t exact_aperture[] = {
         UINT16_C(0x000), UINT16_C(0x008), UINT16_C(0x010), UINT16_C(0x018),
