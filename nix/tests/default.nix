@@ -481,6 +481,9 @@ in
     self.packages.${system}.microblossom-circuit-level-d9-offloading-r5-rust-materializer-test;
   r5-service-firmware-circuit-d3-offloading = (r5ServiceByName "circuit-d3-offloading").firmware;
   r5-service-firmware-circuit-d9-offloading = (r5ServiceByName "circuit-d9-offloading").firmware;
+  # The R5 d9 hardware test's expected records: the RTL co-simulation's decodes
+  # through the firmware's response builder, each a minimum-weight decode.
+  r5-d9-hardware-test-expected = self.legacyPackages.${system}.hardwareTests.r5-d9.expected;
   r5-rtl-cosim-circuit-d3-offloading =
     self.packages.${system}.microblossom-circuit-level-d3-offloading-r5-rtl-cosim;
   r5-service-firmware = (r5ServiceByName "legacy-d3").firmware;
