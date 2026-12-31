@@ -173,7 +173,7 @@
               acceptedR5Doctor.xilinxShell
             ];
           };
-          acceptedR5Shell = acceptedR5Qshell.packages.${system}.qshell-v80-r5-shell-nonstrict;
+          acceptedR5Shell = acceptedR5Qshell.packages.${system}.qshell-v80-r5-shell;
           acceptedR5ShellDrvPath = acceptedR5Shell.drvPath;
           acceptedR5ShellOutputPath = toString acceptedR5Shell;
           acceptedR5StaticOutputPath = toString acceptedR5Qshell.packages.${system}.qshell-v80-r5-static;
@@ -4268,7 +4268,7 @@
           acceptedR5Coyote = acceptedR5Qshell.inputs.coyote;
           acceptedR5CoyoteNix = acceptedR5Qshell.inputs."coyote-nix";
           acceptedR5Doctor = acceptedR5Qshell.inputs."doctor-cluster-xilinx";
-          acceptedR5Shell = acceptedR5Qshell.packages.${system}.qshell-v80-r5-shell-nonstrict;
+          acceptedR5Shell = acceptedR5Qshell.packages.${system}.qshell-v80-r5-shell;
           acceptedR5ShellDrvPath = acceptedR5Shell.drvPath;
           acceptedR5ShellOutputPath = toString acceptedR5Shell;
           acceptedR5StaticOutputPath = toString acceptedR5Qshell.packages.${system}.qshell-v80-r5-static;
@@ -5478,16 +5478,9 @@
             '';
 
           circuit-d9-r5-physical-application-contract =
-            assert acceptedR5Shell == acceptedR5Qshell.packages.${system}.qshell-v80-r5-shell-nonstrict;
+            assert acceptedR5Shell == acceptedR5Qshell.packages.${system}.qshell-v80-r5-shell;
             assert toString acceptedR5Shell == acceptedR5ShellOutputPath;
             assert acceptedR5Shell.drvPath == acceptedR5ShellDrvPath;
-            assert
-              acceptedR5Shell.qshellPhysicalProfile == {
-                id = "non-strict-4ns";
-                enforceTiming = false;
-                targetUserClockFrequencyMHz = 250;
-                targetUserClockPeriodNs = 4.0;
-              };
             assert circuitD9CoprocessorApp.coyoteTwoStage.kind == "app";
             assert circuitD9CoprocessorApp.coyoteTwoStage.board == "v80";
             assert circuitD9CoprocessorApp.coyoteTwoStage.fpgaPart == "xcv80-lsva4737-2MHP-e-S";
